@@ -1,0 +1,74 @@
+from fastapi.testclient import TestClient
+
+from thinkshelf import paths
+from thinkshelf.core import db
+from thinkshelf.daemon.app import create_app
+
+
+def seed_roles(roles_json: str) -> None:
+    """Write settings the way a second process would; the daemon re-reads on each request."""
+    conn = db.open_app_db(paths.app_db_path())
+    with conn:
+        conn.execute(
+            "INSERT INTO setting (key, value) VALUES ('model_roles', ?) "
+            "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            (roles_json,),
+        )
+    conn.close()
+
+
+def readiness(client: TestClient) -> dict:
+    response = client.get("/health")
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_health_reports_unconfigured_models(monkeypatch, tmp_path):
+    monkeypatch.setenv("THINKSHELF_DATA_DIR", str(tmp_path))
+    with TestClient(create_app()) as client:
+        body = readiness(client)
+    assert body["status"] == "ok"
+    assert body["data_dir"] == str(tmp_path)
+    assert body["remote_enabled"] is False
+    assert body["models"] == {
+        "embedding": {"configured": False, "reachable": None},
+        "small": {"configured": False, "reachable": None},
+        "large": {"configured": False, "reachable": None},
+    }
+
+
+def test_health_probes_configured_role(monkeypatch, tmp_path):
+    monkeypatch.setenv("THINKSHELF_DATA_DIR", str(tmp_path))
+    with TestClient(create_app()) as client:
+        seed_roles('{"small": {"base_url": "http://127.0.0.1:1/v1", "model": "dead:1b"}}')
+        body = readiness(client)
+    small = body["models"]["small"]
+    assert small["configured"] is True
+    assert small["reachable"] is False
+    assert small["model"] == "dead:1b"
+
+
+def test_health_checks_every_role(monkeypatch, tmp_path):
+    monkeypatch.setenv("THINKSHELF_DATA_DIR", str(tmp_path))
+    with TestClient(create_app()) as client:
+        seed_roles(
+            """{
+              "embedding": {"base_url": "http://127.0.0.1:11434/v1", "model": "nomic-embed-text"},
+              "small": {"base_url": "http://127.0.0.1:11434/v1", "model": "qwen2.5:3b"},
+              "large": {"base_url": "http://127.0.0.1:1234/v1", "model": "qwen2.5:14b"}
+            }"""
+        )
+        body = readiness(client)
+    assert set(body["models"]) == {"embedding", "small", "large"}
+    assert all(info["configured"] for info in body["models"].values())
+
+
+def test_malformed_model_url_does_not_break_health(monkeypatch, tmp_path):
+    monkeypatch.setenv("THINKSHELF_DATA_DIR", str(tmp_path))
+    with TestClient(create_app()) as client:
+        seed_roles('{"small": {"base_url": "http://", "model": "whatever"}}')
+        body = readiness(client)
+
+    assert body["status"] == "ok"
+    assert body["models"]["small"]["configured"] is True
+    assert body["models"]["small"]["reachable"] is False
