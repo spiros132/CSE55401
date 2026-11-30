@@ -1,0 +1,87 @@
+"""OpenAI-compatible client for one configured model role (FR-19)."""
+
+from __future__ import annotations
+
+import json
+import os
+
+import httpx
+
+from thinkshelf.core.config import ModelRole
+
+CHAT_TIMEOUT = httpx.Timeout(180.0, connect=5.0)
+
+
+class LLMError(RuntimeError):
+    """A model call failed in a way the user can act on."""
+
+
+def parse_json_object(content: str) -> dict:
+    """Models like to wrap JSON in prose or fences; take the outermost object."""
+    text = content.strip()
+    if text.startswith("```"):
+        text = text.split("\n", 1)[-1]
+        text = text.rsplit("```", 1)[0]
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end <= start:
+        raise LLMError(f"model did not return JSON: {content[:200]!r}")
+    try:
+        parsed = json.loads(text[start : end + 1])
+    except json.JSONDecodeError as exc:
+        raise LLMError(f"model returned invalid JSON ({exc}): {text[:200]!r}") from exc
+    if not isinstance(parsed, dict):
+        raise LLMError(f"model returned {type(parsed).__name__}, expected an object")
+    return parsed
+
+
+class ModelClient:
+    def __init__(self, role: ModelRole, http: httpx.Client | None = None) -> None:
+        self.role = role
+        self._http = http or httpx.Client(base_url=role.base_url.rstrip("/"), timeout=CHAT_TIMEOUT)
+        if role.api_key_env and (key := os.environ.get(role.api_key_env)):
+            self._http.headers["Authorization"] = f"Bearer {key}"
+
+    def _post(self, path: str, payload: dict) -> dict:
+        try:
+            response = self._http.post(path, json=payload)
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            raise LLMError(f"{self.role.model} at {self.role.base_url}: {exc}") from exc
+        if response.status_code >= 400:
+            raise LLMError(
+                f"{self.role.model} returned HTTP {response.status_code}: "
+                f"{response.text[:200].strip()}"
+            )
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise LLMError(f"{self.role.model} returned a non-JSON body") from exc
+
+    def chat_json(self, system: str, user: str) -> dict:
+        body = self._post(
+            "/chat/completions",
+            {
+                "model": self.role.model,
+                "temperature": 0,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+            },
+        )
+        try:
+            content = body["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise LLMError(f"unexpected chat response shape from {self.role.model}") from exc
+        return parse_json_object(content)
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        body = self._post("/embeddings", {"model": self.role.model, "input": texts})
+        try:
+            vectors = [item["embedding"] for item in body["data"]]
+        except (KeyError, TypeError) as exc:
+            raise LLMError(f"unexpected embeddings response from {self.role.model}") from exc
+        if len(vectors) != len(texts):
+            raise LLMError(
+                f"{self.role.model} returned {len(vectors)} embeddings for {len(texts)} inputs"
+            )
+        return vectors

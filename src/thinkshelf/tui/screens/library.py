@@ -36,6 +36,7 @@ def first_line(text: str | None, limit: int = 60) -> str:
 class LibraryScreen(BaseScreen):
     BINDINGS = [
         ("a", "add_sources", "Add"),
+        ("/", "search", "Search"),
         ("R", "retry", "Retry"),
         ("o", "open_source", "Open"),
         ("escape", "back", "Back"),
@@ -50,7 +51,9 @@ class LibraryScreen(BaseScreen):
         yield Header()
         yield Static(self.project["name"], id="heading")
         yield DataTable(id="sources", cursor_type="row")
-        yield Static("a add · R retry · o open original · esc back · PDF only for now", id="hint")
+        yield Static(
+            "a add · / search · R retry · o open original · esc back · PDF only for now", id="hint"
+        )
         yield StatusBar()
         yield Footer()
 
@@ -112,6 +115,11 @@ class LibraryScreen(BaseScreen):
             ),
             handle,
         )
+
+    def action_search(self) -> None:
+        from thinkshelf.tui.screens.search import SearchScreen
+
+        self.app.push_screen(SearchScreen(self.project))
 
     @work(thread=True, exclusive=True)
     def _add(self, path: str, source_type: str) -> None:

@@ -1,0 +1,183 @@
+"""Hybrid retrieval: FTS5 BM25 + vector KNN, fused with reciprocal rank (FR-10, FR-14)."""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from collections import defaultdict
+
+from thinkshelf.core import embed
+from thinkshelf.core.llm import ModelClient
+
+RRF_K = 60
+EXCERPT_CHARS = 240
+OVERFETCH = 5
+
+_TOKEN = re.compile(r"[0-9A-Za-z_]{2,}")
+
+
+def _tokens(query: str) -> list[str]:
+    seen: dict[str, None] = {}
+    for match in _TOKEN.finditer(query):
+        seen.setdefault(match.group(0).lower(), None)
+    return list(seen)
+
+
+def _filter_sql(source_types: list[str] | None, source_ids: list[str] | None) -> tuple[str, list]:
+    clauses: list[str] = []
+    params: list[str] = []
+    if source_types:
+        clauses.append(f"s.source_type IN ({','.join('?' * len(source_types))})")
+        params.extend(source_types)
+    if source_ids:
+        clauses.append(f"s.id IN ({','.join('?' * len(source_ids))})")
+        params.extend(source_ids)
+    if not clauses:
+        return "", []
+    return " AND " + " AND ".join(clauses), params
+
+
+def _lexical(
+    conn: sqlite3.Connection,
+    tokens: list[str],
+    source_types: list[str] | None,
+    source_ids: list[str] | None,
+    limit: int,
+) -> list[int]:
+    if not tokens:
+        return []
+    match = " OR ".join(f'"{token}"' for token in tokens)
+    extra, params = _filter_sql(source_types, source_ids)
+    rows = conn.execute(
+        f"""
+        SELECT record_fts.rowid AS record_id
+          FROM record_fts
+          JOIN record r ON r.id = record_fts.rowid
+          JOIN source s ON s.id = r.source_id
+         WHERE record_fts MATCH ?{extra}
+         ORDER BY bm25(record_fts)
+         LIMIT ?
+        """,
+        (match, *params, limit),
+    ).fetchall()
+    return [row["record_id"] for row in rows]
+
+
+def _semantic(
+    conn: sqlite3.Connection,
+    embedder: ModelClient,
+    query: str,
+    source_types: list[str] | None,
+    source_ids: list[str] | None,
+    limit: int,
+) -> list[int]:
+    hits = embed.query(
+        conn, embedder, query, limit * (OVERFETCH if source_types or source_ids else 1)
+    )
+    if not hits:
+        return []
+    allowed = _allowed_ids(conn, [record_id for record_id, _ in hits], source_types, source_ids)
+    return [record_id for record_id, _ in hits if record_id in allowed][:limit]
+
+
+def _allowed_ids(
+    conn: sqlite3.Connection,
+    record_ids: list[int],
+    source_types: list[str] | None,
+    source_ids: list[str] | None,
+) -> set[int]:
+    if not record_ids or not (source_types or source_ids):
+        return set(record_ids)
+    extra, params = _filter_sql(source_types, source_ids)
+    rows = conn.execute(
+        f"""
+        SELECT r.id AS record_id
+          FROM record r
+          JOIN source s ON s.id = r.source_id
+         WHERE r.id IN ({",".join("?" * len(record_ids))}){extra}
+        """,
+        (*record_ids, *params),
+    ).fetchall()
+    return {row["record_id"] for row in rows}
+
+
+def _rrf(rankings: list[list[int]]) -> list[tuple[int, float, int]]:
+    scores: dict[int, float] = defaultdict(float)
+    matches: dict[int, int] = defaultdict(int)
+    for ranking in rankings:
+        for position, record_id in enumerate(ranking, start=1):
+            scores[record_id] += 1.0 / (RRF_K + position)
+            matches[record_id] += 1
+    ordered = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+    return [(record_id, score, matches[record_id]) for record_id, score in ordered]
+
+
+def _hydrate(conn: sqlite3.Connection, record_ids: list[int]) -> dict[int, dict]:
+    if not record_ids:
+        return {}
+    rows = conn.execute(
+        f"""
+        SELECT r.id, r.summary, r.text, r.keywords, r.model,
+               s.id AS source_id, s.name AS source_name, s.source_type, s.path,
+               sec.page_no, sec.title
+          FROM record r
+          JOIN source s ON s.id = r.source_id
+          JOIN section sec ON sec.id = r.section_id
+         WHERE r.id IN ({",".join("?" * len(record_ids))})
+        """,
+        record_ids,
+    ).fetchall()
+    hydrated = {}
+    for row in rows:
+        excerpt = row["summary"] or row["text"][:EXCERPT_CHARS]
+        hydrated[row["id"]] = {
+            "record_id": row["id"],
+            "source_id": row["source_id"],
+            "source_name": row["source_name"],
+            "source_type": row["source_type"],
+            "path": row["path"],
+            "page_no": row["page_no"],
+            "title": row["title"],
+            "summary": row["summary"],
+            "excerpt": excerpt[:EXCERPT_CHARS],
+            "model": row["model"],
+        }
+    return hydrated
+
+
+def search(
+    conn: sqlite3.Connection,
+    query: str,
+    *,
+    source_types: list[str] | None = None,
+    source_ids: list[str] | None = None,
+    limit: int = 10,
+    embedder: ModelClient | None = None,
+) -> dict:
+    query = query.strip()
+    if not query:
+        return {"results": [], "semantic_used": False}
+
+    lexical = _lexical(conn, _tokens(query), source_types, source_ids, limit)
+    semantic: list[int] = []
+    if embedder is not None:
+        semantic = _semantic(conn, embedder, query, source_types, source_ids, limit)
+
+    fused = _rrf([ranking for ranking in (lexical, semantic) if ranking])
+    hydrated = _hydrate(conn, [record_id for record_id, _, _ in fused[:limit]])
+
+    results = []
+    for record_id, score, matches in fused[:limit]:
+        record = hydrated.get(record_id)
+        if record is None:
+            continue
+        results.append(
+            {
+                **record,
+                "score": round(score, 6),
+                "matched": "both"
+                if matches > 1
+                else ("semantic" if semantic and record_id in semantic else "lexical"),
+            }
+        )
+    return {"results": results, "semantic_used": bool(semantic)}

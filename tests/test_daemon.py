@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 
+from tests.support.stub_model import StubModel, serve
 from thinkshelf import paths
 from thinkshelf.core import db
 from thinkshelf.daemon.app import create_app
@@ -31,9 +32,9 @@ def test_health_reports_unconfigured_models(monkeypatch, tmp_path):
     assert body["data_dir"] == str(tmp_path)
     assert body["remote_enabled"] is False
     assert body["models"] == {
-        "embedding": {"configured": False, "reachable": None},
-        "small": {"configured": False, "reachable": None},
-        "large": {"configured": False, "reachable": None},
+        "embedding": {"configured": False, "reachable": None, "model_available": None},
+        "small": {"configured": False, "reachable": None, "model_available": None},
+        "large": {"configured": False, "reachable": None, "model_available": None},
     }
 
 
@@ -45,6 +46,7 @@ def test_health_probes_configured_role(monkeypatch, tmp_path):
     small = body["models"]["small"]
     assert small["configured"] is True
     assert small["reachable"] is False
+    assert small["model_available"] is None
     assert small["model"] == "dead:1b"
 
 
@@ -72,3 +74,23 @@ def test_malformed_model_url_does_not_break_health(monkeypatch, tmp_path):
     assert body["status"] == "ok"
     assert body["models"]["small"]["configured"] is True
     assert body["models"]["small"]["reachable"] is False
+
+
+def test_health_checks_the_selected_model_is_available(monkeypatch, tmp_path):
+    monkeypatch.setenv("THINKSHELF_DATA_DIR", str(tmp_path))
+    base_url, server, thread = serve(StubModel())
+    try:
+        with TestClient(create_app()) as client:
+            seed_roles(
+                f'{{"small": {{"base_url": "{base_url}", "model": "stub-small"}}, '
+                f'"large": {{"base_url": "{base_url}", "model": "missing"}}}}'
+            )
+            body = readiness(client)
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+    assert body["models"]["small"]["reachable"] is True
+    assert body["models"]["small"]["model_available"] is True
+    assert body["models"]["large"]["reachable"] is True
+    assert body["models"]["large"]["model_available"] is False

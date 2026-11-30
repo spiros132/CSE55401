@@ -74,3 +74,16 @@ def test_data_dir_overrides_are_made_absolute(monkeypatch, tmp_path):
     monkeypatch.setenv("THINKSHELF_DATA_DIR", "relative-store")
 
     assert paths.data_dir() == tmp_path / "relative-store"
+
+
+def test_lm_studio_bare_server_url_uses_its_openai_api(monkeypatch, tmp_path):
+    monkeypatch.setenv("THINKSHELF_DATA_DIR", str(tmp_path))
+    conn = db.open_app_db()
+    conn.execute(
+        "INSERT INTO setting (key, value) VALUES ('model_roles', ?)",
+        ('{"small": {"base_url": "http://127.0.0.1:1234", "model": "gemma"}}',),
+    )
+
+    settings = config.load_settings(conn)
+
+    assert settings.small == config.ModelRole("http://127.0.0.1:1234/v1", "gemma")

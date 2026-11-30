@@ -19,6 +19,7 @@ class ProjectsScreen(BaseScreen):
         ("e", "rename_project", "Rename"),
         ("d", "delete_project", "Delete"),
         ("r", "reload", "Refresh"),
+        ("s", "settings", "Settings"),
     ]
 
     def __init__(self) -> None:
@@ -29,7 +30,7 @@ class ProjectsScreen(BaseScreen):
         yield Header()
         yield Static("Projects", id="heading")
         yield DataTable(id="projects", cursor_type="row")
-        yield Static("n new · e rename · d delete · enter open · r refresh", id="hint")
+        yield Static("n new · e rename · d delete · enter open · s settings · r refresh", id="hint")
         yield StatusBar()
         yield Footer()
 
@@ -77,6 +78,11 @@ class ProjectsScreen(BaseScreen):
 
     def action_new_project(self) -> None:
         self._ask("New project", "Project name", "", self._create)
+
+    def action_settings(self) -> None:
+        from thinkshelf.tui.screens.settings import SettingsScreen
+
+        self.app.push_screen(SettingsScreen())
 
     @work(thread=True, exclusive=True)
     def _create(self, name: str) -> None:

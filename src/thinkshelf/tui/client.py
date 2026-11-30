@@ -61,6 +61,23 @@ class DaemonClient:
     def list_sources(self, project_id: str) -> list[dict]:
         return self._json("GET", f"/projects/{project_id}/sources")["sources"]
 
+    def search(
+        self, project_id: str, query: str, limit: int = 10, source_types: list[str] | None = None
+    ) -> dict:
+        return self._json(
+            "POST",
+            f"/projects/{project_id}/search",
+            json={"query": query, "limit": limit, "source_types": source_types},
+        )
+
+    def get_settings(self) -> dict:
+        return self._json("GET", "/settings")
+
+    def save_settings(self, roles: dict, remote_enabled: bool = False) -> dict:
+        return self._json(
+            "PUT", "/settings", json={"roles": roles, "remote_enabled": remote_enabled}
+        )
+
     def add_sources(self, project_id: str, paths: list[str], source_type: str) -> dict:
         return self._json(
             "POST",

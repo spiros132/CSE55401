@@ -7,6 +7,8 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
+import sqlite_vec
+
 from thinkshelf import paths
 
 APP_SCHEMA_V1 = """
@@ -73,10 +75,34 @@ CREATE TABLE IF NOT EXISTS section (
 CREATE INDEX IF NOT EXISTS section_source ON section (source_id, ordinal);
 """
 
-INDEX_MIGRATIONS: dict[int, str] = {1: INDEX_SCHEMA_V1}
+INDEX_SCHEMA_V2 = """
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS record (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_id      TEXT NOT NULL REFERENCES source (id) ON DELETE CASCADE,
+    section_id     INTEGER NOT NULL REFERENCES section (id) ON DELETE CASCADE,
+    ordinal        INTEGER NOT NULL,
+    text           TEXT NOT NULL,
+    summary        TEXT NOT NULL DEFAULT '',
+    keywords       TEXT NOT NULL DEFAULT '[]',
+    model          TEXT NOT NULL DEFAULT '',
+    prompt_version TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS record_source ON record (source_id, ordinal);
+
+-- rowid mirrors record.id, so lexical hits join straight back to the record.
+CREATE VIRTUAL TABLE IF NOT EXISTS record_fts USING fts5(text, summary);
+"""
+
+INDEX_MIGRATIONS: dict[int, str] = {1: INDEX_SCHEMA_V1, 2: INDEX_SCHEMA_V2}
 
 
-def connect(path: Path) -> sqlite3.Connection:
+def connect(path: Path, *, vectors: bool = False) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     # Autocommit: a statement outside transaction() can never leave a write lock open.
     conn = sqlite3.connect(path, isolation_level=None)
@@ -85,7 +111,21 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA busy_timeout = 5000")
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA foreign_keys = ON")
+    if vectors:
+        _load_vectors(conn)
     return conn
+
+
+def _load_vectors(conn: sqlite3.Connection) -> None:
+    try:
+        conn.enable_load_extension(True)
+        sqlite_vec.load(conn)
+    except (AttributeError, sqlite3.OperationalError) as exc:
+        raise RuntimeError(
+            "sqlite-vec could not be loaded; semantic search needs the sqlite_vec wheel"
+        ) from exc
+    finally:
+        conn.enable_load_extension(False)
 
 
 @contextmanager
@@ -119,6 +159,6 @@ def open_app_db(path: Path | None = None) -> sqlite3.Connection:
 
 
 def open_index_db(project_id: str) -> sqlite3.Connection:
-    conn = connect(paths.index_db_path(project_id))
+    conn = connect(paths.index_db_path(project_id), vectors=True)
     migrate(conn, INDEX_MIGRATIONS)
     return conn

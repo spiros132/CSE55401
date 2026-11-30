@@ -12,22 +12,49 @@ from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from thinkshelf import __version__, paths
-from thinkshelf.core import config, db, jobs, projects, sources
+from thinkshelf.core import config, db, jobs, projects, retrieve, sources
+from thinkshelf.core.llm import ModelClient
 from thinkshelf.core.models import SOURCE_TYPES
 from thinkshelf.daemon import workers
 
 
 async def probe_role(role: config.ModelRole | None) -> dict[str, object]:
-    """Report whether a role is configured and whether its endpoint answers (FR-24)."""
+    """Report whether an endpoint answers and exposes its configured model (FR-24)."""
     if role is None:
-        return {"configured": False, "reachable": None}
+        return {"configured": False, "reachable": None, "model_available": None}
     url = role.base_url.rstrip("/") + "/models"
     try:
         async with httpx.AsyncClient(timeout=1.5) as client:
             response = await client.get(url)
+        if response.status_code != 200:
+            return {
+                "configured": True,
+                "reachable": False,
+                "model_available": None,
+                "base_url": role.base_url,
+                "model": role.model,
+                "error": f"/models returned HTTP {response.status_code}",
+            }
+        try:
+            models = response.json()["data"]
+            available = role.model in {
+                item["id"]
+                for item in models
+                if isinstance(item, dict) and isinstance(item.get("id"), str)
+            }
+        except (KeyError, TypeError, ValueError):
+            return {
+                "configured": True,
+                "reachable": True,
+                "model_available": None,
+                "base_url": role.base_url,
+                "model": role.model,
+                "error": "/models returned an invalid response",
+            }
         return {
             "configured": True,
-            "reachable": response.status_code == 200,
+            "reachable": True,
+            "model_available": available,
             "base_url": role.base_url,
             "model": role.model,
         }
@@ -35,6 +62,7 @@ async def probe_role(role: config.ModelRole | None) -> dict[str, object]:
         return {
             "configured": True,
             "reachable": False,
+            "model_available": None,
             "base_url": role.base_url,
             "model": role.model,
             "error": str(exc)[:160],
@@ -63,6 +91,24 @@ class ProjectPatch(BaseModel):
 class SourcesIn(BaseModel):
     paths: list[str] = Field(min_length=1)
     source_type: str = "paper"
+
+
+class RoleIn(BaseModel):
+    base_url: str
+    model: str
+    api_key_env: str | None = None
+
+
+class SettingsIn(BaseModel):
+    roles: dict[str, RoleIn | None] = Field(default_factory=dict)
+    remote_enabled: bool = False
+
+
+class SearchIn(BaseModel):
+    query: str
+    source_types: list[str] | None = None
+    source_ids: list[str] | None = None
+    limit: int = Field(default=10, ge=1, le=50)
 
 
 def create_app() -> FastAPI:
@@ -99,6 +145,39 @@ def create_app() -> FastAPI:
             "models": dict(zip(config.ROLES, probes, strict=True)),
             "source_types": list(SOURCE_TYPES),
         }
+
+    @app.get("/settings")
+    def get_settings() -> dict:
+        with app_conn() as conn:
+            settings = config.load_settings(conn)
+        return {
+            "roles": {
+                name: None if role is None else role.__dict__
+                for name, role in settings.roles().items()
+            },
+            "remote_enabled": settings.remote_enabled,
+        }
+
+    @app.put("/settings")
+    def put_settings(body: SettingsIn) -> dict:
+        unknown = set(body.roles) - set(config.ROLES)
+        if unknown:
+            raise HTTPException(400, f"unknown model role(s): {', '.join(sorted(unknown))}")
+        try:
+            roles = {
+                name: config.ModelRole(**role.model_dump()) if role else None
+                for name, role in body.roles.items()
+            }
+            for role in roles.values():
+                if role is not None:
+                    config.check_endpoint(role.base_url, body.remote_enabled)
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        settings = config.Settings(**roles, remote_enabled=body.remote_enabled)
+        with app_conn() as conn:
+            config.save_settings(conn, settings)
+        return get_settings()
 
     @app.get("/projects")
     def list_projects() -> dict:
@@ -173,6 +252,24 @@ def create_app() -> FastAPI:
                 return {**source, "sections": sources.list_sections(index, source_id)}
             finally:
                 index.close()
+
+    @app.post("/projects/{project_id}/search")
+    def search(project_id: str, body: SearchIn) -> dict:
+        with app_conn() as app_db_conn:
+            require_project(app_db_conn, project_id)
+            role = config.load_settings(app_db_conn).embedding
+        index = db.open_index_db(project_id)
+        try:
+            return retrieve.search(
+                index,
+                body.query,
+                source_types=body.source_types,
+                source_ids=body.source_ids,
+                limit=body.limit,
+                embedder=ModelClient(role) if role else None,
+            )
+        finally:
+            index.close()
 
     @app.post("/projects/{project_id}/sources/{source_id}/retry")
     def retry_source(project_id: str, source_id: str) -> dict:

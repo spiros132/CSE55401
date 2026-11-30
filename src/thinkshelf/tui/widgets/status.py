@@ -16,10 +16,14 @@ def status_line(health: dict | None, daemon: str, error: str | None = None) -> s
     for name, info in health["models"].items():
         if not info["configured"]:
             state = "not configured"
-        elif info["reachable"]:
-            state = f"reachable · {info['model']} @ {info['base_url']}"
-        else:
+        elif not info["reachable"]:
             state = f"[red]unreachable[/] · {info['model']} @ {info['base_url']}"
+        elif info.get("model_available") is True:
+            state = f"ready · {info['model']} @ {info['base_url']}"
+        elif info.get("model_available") is False:
+            state = f"[red]model not found[/] · {info['model']} @ {info['base_url']}"
+        else:
+            state = f"reachable, not verified · {info['model']} @ {info['base_url']}"
         lines.append(f"{name:<10}{state}")
     return "\n".join(lines)
 
