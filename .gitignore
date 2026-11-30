@@ -1,0 +1,29 @@
+# Secrets and local machine config
+.env
+.env.*
+*.pem
+
+# Local data: project indexes, chat history, extracted text (FR-23)
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Runtime artifacts
+*.log
+daemon.sock
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
