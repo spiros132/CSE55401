@@ -7,7 +7,7 @@ import sqlite3
 from collections.abc import Generator
 from contextlib import asynccontextmanager, contextmanager
 
-import httpx
+import httpx2
 from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field
 
@@ -24,7 +24,7 @@ async def probe_role(role: config.ModelRole | None) -> dict[str, object]:
         return {"configured": False, "reachable": None, "model_available": None}
     url = role.base_url.rstrip("/") + "/models"
     try:
-        async with httpx.AsyncClient(timeout=1.5) as client:
+        async with httpx2.AsyncClient(timeout=1.5) as client:
             response = await client.get(url)
         if response.status_code != 200:
             return {
@@ -58,7 +58,7 @@ async def probe_role(role: config.ModelRole | None) -> dict[str, object]:
             "base_url": role.base_url,
             "model": role.model,
         }
-    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+    except (httpx2.HTTPError, httpx2.InvalidURL) as exc:
         return {
             "configured": True,
             "reachable": False,

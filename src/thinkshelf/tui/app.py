@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 from textual import work
 from textual.app import App
 
@@ -37,7 +37,7 @@ class ThinkShelf(App):
             daemon = ensure_daemon(self.client.sock) if self.autostart else "running"
             try:
                 health = self.client.health()
-            except httpx.HTTPError as exc:
+            except httpx2.HTTPError as exc:
                 raise RuntimeError(str(exc)) from exc
         except RuntimeError as exc:
             if isinstance(boot, BootScreen):

@@ -7,7 +7,7 @@ import subprocess
 import time
 from pathlib import Path
 
-import httpx
+import httpx2
 
 from thinkshelf import paths
 
@@ -21,9 +21,9 @@ class DaemonError(RuntimeError):
 class DaemonClient:
     def __init__(self, sock: Path | None = None, timeout: float = 30.0) -> None:
         self.sock = sock or paths.socket_path()
-        self._http = httpx.Client(
+        self._http = httpx2.Client(
             base_url=BASE_URL,
-            transport=httpx.HTTPTransport(uds=str(self.sock)),
+            transport=httpx2.HTTPTransport(uds=str(self.sock)),
             timeout=timeout,
         )
 
@@ -95,13 +95,13 @@ class DaemonClient:
 def daemon_is_up(sock: Path | None = None) -> bool:
     sock = sock or paths.socket_path()
     try:
-        with httpx.Client(
+        with httpx2.Client(
             base_url=BASE_URL,
-            transport=httpx.HTTPTransport(uds=str(sock)),
+            transport=httpx2.HTTPTransport(uds=str(sock)),
             timeout=1.0,
         ) as client:
             return client.get("/health").status_code == 200
-    except httpx.HTTPError:
+    except httpx2.HTTPError:
         return False
 
 

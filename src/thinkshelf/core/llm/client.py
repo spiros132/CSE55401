@@ -5,11 +5,11 @@ from __future__ import annotations
 import json
 import os
 
-import httpx
+import httpx2
 
 from thinkshelf.core.config import ModelRole
 
-CHAT_TIMEOUT = httpx.Timeout(180.0, connect=5.0)
+CHAT_TIMEOUT = httpx2.Timeout(180.0, connect=5.0)
 
 
 class LLMError(RuntimeError):
@@ -35,16 +35,16 @@ def parse_json_object(content: str) -> dict:
 
 
 class ModelClient:
-    def __init__(self, role: ModelRole, http: httpx.Client | None = None) -> None:
+    def __init__(self, role: ModelRole, http: httpx2.Client | None = None) -> None:
         self.role = role
-        self._http = http or httpx.Client(base_url=role.base_url.rstrip("/"), timeout=CHAT_TIMEOUT)
+        self._http = http or httpx2.Client(base_url=role.base_url.rstrip("/"), timeout=CHAT_TIMEOUT)
         if role.api_key_env and (key := os.environ.get(role.api_key_env)):
             self._http.headers["Authorization"] = f"Bearer {key}"
 
     def _post(self, path: str, payload: dict) -> dict:
         try:
             response = self._http.post(path, json=payload)
-        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        except (httpx2.HTTPError, httpx2.InvalidURL) as exc:
             raise LLMError(f"{self.role.model} at {self.role.base_url}: {exc}") from exc
         if response.status_code >= 400:
             raise LLMError(
