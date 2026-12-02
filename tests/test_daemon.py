@@ -1,8 +1,10 @@
+from typing import Any
+
 from fastapi.testclient import TestClient
 
 from tests.support.stub_model import StubModel, serve
 from thinkshelf import paths
-from thinkshelf.core import db
+from thinkshelf.core import db, providers
 from thinkshelf.daemon.app import create_app
 
 
@@ -18,7 +20,7 @@ def seed_roles(roles_json: str) -> None:
     conn.close()
 
 
-def readiness(client: TestClient) -> dict:
+def readiness(client: TestClient) -> dict[str, Any]:
     response = client.get("/health")
     assert response.status_code == 200
     return response.json()
@@ -94,3 +96,33 @@ def test_health_checks_the_selected_model_is_available(monkeypatch, tmp_path):
     assert body["models"]["small"]["model_available"] is True
     assert body["models"]["large"]["reachable"] is True
     assert body["models"]["large"]["model_available"] is False
+
+
+def test_providers_route_offers_each_model_only_to_the_roles_that_can_use_it(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("THINKSHELF_DATA_DIR", str(tmp_path))
+    found = [
+        {
+            "name": "LM Studio",
+            "base_url": "http://127.0.0.1:1234/v1",
+            "reachable": True,
+            "error": None,
+            "models": [
+                {"model": "chat-9b", "type": "llm", "vision": True, "loaded": True},
+                {"model": "embed-a", "type": "embedding", "vision": False, "loaded": False},
+            ],
+        }
+    ]
+    monkeypatch.setattr(providers, "discover", lambda client: found)
+
+    with TestClient(create_app()) as client:
+        response = client.get("/providers")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["providers"] == [{"name": "LM Studio", "reachable": True, "error": None}]
+    assert [model["model"] for model in body["roles"]["embedding"]] == ["embed-a"]
+    assert [model["model"] for model in body["roles"]["small"]] == ["chat-9b"]
+    assert body["roles"]["large"][0]["provider"] == "LM Studio"
+    assert body["roles"]["large"][0]["vision"] is True

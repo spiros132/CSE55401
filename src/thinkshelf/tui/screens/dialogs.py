@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+from typing import TypedDict, override
+
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
+from textual.widget import Widget
 from textual.widgets import Button, Input, Label, Select, Static
 
 
-class PromptScreen(ModalScreen[dict | None]):
+class PromptResult(TypedDict):
+    value: str
+    option: str | None
+
+
+class PromptScreen(ModalScreen[PromptResult | None]):
     BINDINGS = [("escape", "cancel", "Cancel")]
 
     def __init__(
@@ -27,13 +35,14 @@ class PromptScreen(ModalScreen[dict | None]):
         self._options = options
         self._hint = hint
 
+    @override
     def compose(self) -> ComposeResult:
-        fields: list = [Label(self._title, classes="title")]
+        fields: list[Widget] = [Label(self._title, classes="title")]
         if self._hint:
             fields.append(Static(self._hint, classes="hint"))
         fields.append(Label(self._label))
         fields.append(Input(value=self._value, id="value"))
-        if self._options:
+        if self._options is not None and len(self._options) > 0:
             fields.append(
                 Select(
                     [(label, value) for label, value in self._options],
@@ -70,7 +79,10 @@ class PromptScreen(ModalScreen[dict | None]):
         text = self.query_one(Input).value.strip()
         if not text:
             return
-        option = self.query_one(Select).value if self._options else None
+        option: str | None = None
+        if self._options is not None and len(self._options) > 0:
+            chosen = self.query_one(Select).value
+            option = str(chosen) if chosen is not None else None
         self.dismiss({"value": text, "option": option})
 
     CSS = """

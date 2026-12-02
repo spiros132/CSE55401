@@ -5,32 +5,35 @@ from __future__ import annotations
 import shutil
 import sqlite3
 import uuid
+from typing import cast
 
 from thinkshelf import paths
 from thinkshelf.core import db
 from thinkshelf.core.models import utcnow
+from thinkshelf.wire import ProjectOut
 
 NAME_MAX = 120
 
 
-def _row(row: sqlite3.Row | None) -> dict | None:
-    return dict(row) if row else None
+def _row(row: sqlite3.Row | None) -> ProjectOut | None:
+    # The SQL schema is the contract; sqlite has no types to check against.
+    return cast(ProjectOut, dict(row)) if row is not None else None
 
 
-def list_projects(conn: sqlite3.Connection) -> list[dict]:
+def list_projects(conn: sqlite3.Connection) -> list[ProjectOut]:
     return [
-        dict(row)
+        cast(ProjectOut, dict(row))
         for row in conn.execute(
             "SELECT * FROM project ORDER BY updated_at DESC, name COLLATE NOCASE"
         )
     ]
 
 
-def get_project(conn: sqlite3.Connection, project_id: str) -> dict | None:
+def get_project(conn: sqlite3.Connection, project_id: str) -> ProjectOut | None:
     return _row(conn.execute("SELECT * FROM project WHERE id = ?", (project_id,)).fetchone())
 
 
-def create_project(conn: sqlite3.Connection, name: str, description: str = "") -> dict:
+def create_project(conn: sqlite3.Connection, name: str, description: str = "") -> ProjectOut:
     name = name.strip()
     if not name:
         raise ValueError("project name is required")
@@ -55,7 +58,7 @@ def create_project(conn: sqlite3.Connection, name: str, description: str = "") -
 
 def update_project(
     conn: sqlite3.Connection, project_id: str, name: str | None, description: str | None
-) -> dict | None:
+) -> ProjectOut | None:
     if get_project(conn, project_id) is None:
         return None
     if name is not None:

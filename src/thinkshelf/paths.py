@@ -11,11 +11,11 @@ APP_NAME = "thinkshelf"
 def data_dir() -> Path:
     """Everything ThinkShelf writes lives under one directory (FR-23)."""
     override = os.environ.get("THINKSHELF_DATA_DIR")
-    if override:
+    if override is not None and override != "":
         # Absolute, so a daemon started from another directory still finds the same store.
         return Path(override).expanduser().resolve()
     base = os.environ.get("XDG_DATA_HOME")
-    root = Path(base).expanduser() if base else Path.home() / ".local" / "share"
+    root = Path(base).expanduser() if base is not None and base != "" else Path.home() / ".local" / "share"
     return root / APP_NAME
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass
+from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -68,13 +69,13 @@ def load_sections(conn: sqlite3.Connection, source_id: str) -> list[SectionText]
 def _render(sections: list[SectionText]) -> str:
     blocks = []
     for section in sections:
-        location = f"page {section.page_no}" if section.page_no else "section"
+        location = f"page {section.page_no}" if section.page_no is not None else "section"
         body = section.text[:MAX_SECTION_CHARS]
         blocks.append(f"[ordinal={section.ordinal}] ({location})\n{body}")
     return "\n\n".join(blocks)
 
 
-def _drafts(payload: dict) -> RecordBatch:
+def _drafts(payload: dict[str, Any]) -> RecordBatch:
     return RecordBatch.model_validate(payload)
 
 
@@ -104,7 +105,7 @@ def transform_batch(client: ModelClient, sections: list[SectionText]) -> dict[in
             raise LLMError(f"batch rejected twice: {describe_error(second)}") from second
 
 
-def _accept(payload: dict, sections: list[SectionText]) -> dict[int, RecordDraft]:
+def _accept(payload: dict[str, Any], sections: list[SectionText]) -> dict[int, RecordDraft]:
     batch = _drafts(payload)
     allowed = {section.ordinal for section in sections}
     accepted: dict[int, RecordDraft] = {}
@@ -116,10 +117,10 @@ def _accept(payload: dict, sections: list[SectionText]) -> dict[int, RecordDraft
 
 def build_records(
     conn: sqlite3.Connection, client: ModelClient, source_id: str
-) -> tuple[list[dict], list[int]]:
+) -> tuple[list[dict[str, Any]], list[int]]:
     """Return records for every summarised section, plus the ordinals that never validated."""
     sections = load_sections(conn, source_id)
-    records: list[dict] = []
+    records: list[dict[str, Any]] = []
     rejected: list[int] = []
 
     for start in range(0, len(sections), BATCH_SIZE):
@@ -161,7 +162,9 @@ def delete_records(conn: sqlite3.Connection, source_id: str) -> None:
         conn.execute("DELETE FROM record WHERE source_id = ?", (source_id,))
 
 
-def store_records(conn: sqlite3.Connection, source_id: str, records: list[dict]) -> list[int]:
+def store_records(
+    conn: sqlite3.Connection, source_id: str, records: list[dict[str, Any]]
+) -> list[int]:
     with transaction(conn):
         for record in records:
             cursor = conn.execute(

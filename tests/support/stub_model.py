@@ -7,6 +7,7 @@ import re
 import threading
 import time
 from collections import Counter
+from typing import Any
 
 import uvicorn
 from fastapi import FastAPI
@@ -25,7 +26,7 @@ def _vector(text: str) -> list[float]:
     return [value / norm for value in buckets]
 
 
-def _records_from(prompt: str) -> dict:
+def _records_from(prompt: str) -> dict[str, Any]:
     records = []
     for ordinal, location, body in SECTION.findall(prompt):
         words = re.findall(r"[A-Za-z]{4,}", body)
@@ -49,7 +50,7 @@ class StubModel:
         app = FastAPI()
 
         @app.post("/v1/chat/completions")
-        def chat(body: dict) -> dict:
+        def chat(body: dict[str, Any]) -> dict[str, Any]:
             self.chat_calls += 1
             prompt = body["messages"][-1]["content"]
             if self.fail_next_chat:
@@ -63,7 +64,7 @@ class StubModel:
             return {"choices": [{"message": {"content": json.dumps(content)}}]}
 
         @app.post("/v1/embeddings")
-        def embeddings(body: dict) -> dict:
+        def embeddings(body: dict[str, Any]) -> dict[str, Any]:
             self.embed_calls += 1
             inputs = body["input"]
             if isinstance(inputs, str):
@@ -71,7 +72,7 @@ class StubModel:
             return {"data": [{"embedding": _vector(text)} for text in inputs]}
 
         @app.get("/v1/models")
-        def models() -> dict:
+        def models() -> dict[str, Any]:
             return {"data": [{"id": "stub-small"}, {"id": "stub-embed"}]}
 
         return app

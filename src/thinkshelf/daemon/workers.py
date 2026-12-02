@@ -31,11 +31,11 @@ async def _worker_loop(conn: sqlite3.Connection) -> None:
             jobs.finish(conn, job["id"])
 
 
-def start(conn: sqlite3.Connection) -> list[asyncio.Task]:
+def start(conn: sqlite3.Connection) -> list[asyncio.Task[None]]:
     return [asyncio.create_task(_worker_loop(conn)) for _ in range(WORKERS)]
 
 
-async def stop(tasks: list[asyncio.Task]) -> None:
+async def stop(tasks: list[asyncio.Task[None]]) -> None:
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)

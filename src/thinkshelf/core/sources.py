@@ -6,10 +6,12 @@ import hashlib
 import sqlite3
 import uuid
 from pathlib import Path
+from typing import cast
 
 from thinkshelf.core import db, jobs
 from thinkshelf.core.extract import EXTRACTOR_VERSION, SUPPORTED_SUFFIXES
 from thinkshelf.core.models import SOURCE_TYPES, Section, utcnow
+from thinkshelf.wire import AddSourcesOut, SectionOut, SourceOut
 
 IMPORT_JOB = "import_source"
 
@@ -44,15 +46,17 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def list_sources(conn: sqlite3.Connection) -> list[dict]:
+def list_sources(conn: sqlite3.Connection) -> list[SourceOut]:
+    # The SQL schema is the contract; sqlite has no types to check against.
     return [
-        dict(row) for row in conn.execute("SELECT * FROM source ORDER BY imported_at DESC, name")
+        cast(SourceOut, dict(row))
+        for row in conn.execute("SELECT * FROM source ORDER BY imported_at DESC, name")
     ]
 
 
-def get_source(conn: sqlite3.Connection, source_id: str) -> dict | None:
+def get_source(conn: sqlite3.Connection, source_id: str) -> SourceOut | None:
     row = conn.execute("SELECT * FROM source WHERE id = ?", (source_id,)).fetchone()
-    return dict(row) if row else None
+    return cast(SourceOut, dict(row)) if row is not None else None
 
 
 def add_sources(
@@ -61,13 +65,13 @@ def add_sources(
     project_id: str,
     raw_paths: list[str],
     source_type: str,
-) -> dict:
+) -> AddSourcesOut:
     if source_type not in SOURCE_TYPES:
         raise ValueError(f"unknown source type: {source_type}")
 
     accepted, rejected = expand_paths(raw_paths)
-    added: list[dict] = []
-    skipped: list[dict] = []
+    added: list[SourceOut] = []
+    skipped: list[SourceOut] = []
 
     for path in accepted:
         path = path.resolve()
@@ -85,7 +89,7 @@ def add_sources(
             and existing["extractor_version"] == EXTRACTOR_VERSION
             and existing["status"] in ("indexed", "partial")
         ):
-            skipped.append(dict(existing))
+            skipped.append(cast(SourceOut, dict(existing)))
             continue
 
         now = utcnow()
@@ -127,7 +131,7 @@ def add_sources(
 
 def retry_source(
     app_conn: sqlite3.Connection, index_conn: sqlite3.Connection, project_id: str, source_id: str
-) -> dict | None:
+) -> SourceOut | None:
     source = get_source(index_conn, source_id)
     if source is None:
         return None
@@ -177,9 +181,10 @@ def replace_sections(conn: sqlite3.Connection, source_id: str, sections: list[Se
         )
 
 
-def list_sections(conn: sqlite3.Connection, source_id: str) -> list[dict]:
+def list_sections(conn: sqlite3.Connection, source_id: str) -> list[SectionOut]:
+    # The SQL schema is the contract; sqlite has no types to check against.
     return [
-        dict(row)
+        cast(SectionOut, dict(row))
         for row in conn.execute(
             "SELECT * FROM section WHERE source_id = ? ORDER BY ordinal", (source_id,)
         )

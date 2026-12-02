@@ -141,6 +141,8 @@ The system shall generate a concise meeting brief from selected project material
 
 The system shall support a locally hosted, OpenAI-compatible model endpoint. It shall support separate configuration for an embedding model, a fast general-purpose model, and a larger reasoning/coding-capable model.
 
+Each role shall be selectable from the models already installed in a provider running on the local machine (LM Studio, Ollama), discovered over the loopback interface. Discovery shall only list models and shall not load, unload, or download one. Manual endpoint and model entry shall remain available for any other OpenAI-compatible server.
+
 ### FR-20: Use a small model for routine transformations
 
 The system shall allow a small local model to perform inexpensive tasks such as record summarization, keyword extraction, query classification, and first-pass report drafting.

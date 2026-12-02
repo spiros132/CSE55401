@@ -1,30 +1,38 @@
-"""Textual app shell: boot, then the project list."""
+"""Textual app shell: boot, then the one-screen workspace."""
 
 from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any, ClassVar
 
 import httpx2
 from textual import work
 from textual.app import App
+from textual.screen import Screen
 
-from thinkshelf.tui.client import DaemonClient, ensure_daemon
+from thinkshelf.tui.client import ClientProtocol, DaemonClient, ensure_daemon
 from thinkshelf.tui.screens.boot import BootScreen
-from thinkshelf.tui.screens.projects import ProjectsScreen
+from thinkshelf.tui.screens.shell import ShellScreen
+from thinkshelf.wire import HealthOut
 
 
-class ThinkShelf(App):
+class ThinkShelf(App[None]):
     TITLE = "ThinkShelf"
     SUB_TITLE = "local research workspace"
-    BINDINGS = [("q", "quit", "Quit")]
-    SCREENS = {"boot": BootScreen, "projects": ProjectsScreen}
+    SCREENS: ClassVar[dict[str, Callable[[], Screen[Any]]]] = {
+        "boot": BootScreen,
+        "shell": ShellScreen,
+    }
     CSS = """
     Screen { padding: 1 2; }
     """
 
-    def __init__(self, client: DaemonClient | None = None, autostart: bool = True) -> None:
+    def __init__(self, client: ClientProtocol | None = None, autostart: bool = True) -> None:
         super().__init__()
-        self.client = client or DaemonClient()
+        self.theme = "tokyo-night"
+        self.client: ClientProtocol = client or DaemonClient()
         self.autostart = autostart
-        self.health: dict | None = None
+        self.health: HealthOut | None = None
 
     def on_mount(self) -> None:
         self.push_screen("boot")
@@ -46,13 +54,13 @@ class ThinkShelf(App):
 
         self.call_from_thread(self._on_connected, health, daemon)
 
-    def _on_connected(self, health: dict, daemon: str) -> None:
+    def _on_connected(self, health: HealthOut, daemon: str) -> None:
         self.health = health
         boot = self.get_screen("boot")
         if isinstance(boot, BootScreen):
             boot.show(health, daemon)
         if isinstance(self.screen, BootScreen):
-            self.switch_screen("projects")
+            self.switch_screen("shell")
 
     def on_unmount(self) -> None:
         self.client.close()

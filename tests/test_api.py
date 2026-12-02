@@ -1,6 +1,7 @@
 """API + worker: import a real PDF and watch it reach 'indexed' (FR-1, FR-9)."""
 
 import time
+from typing import Any
 
 import pymupdf
 import pytest
@@ -45,7 +46,10 @@ def client(monkeypatch, tmp_path):
         thread.join(timeout=5)
 
 
-def wait_until_indexed(client: TestClient, project_id: str, timeout: float = 15.0) -> dict:
+def wait_until_indexed(
+    client: TestClient, project_id: str, timeout: float = 15.0
+) -> dict[str, Any]:
+    sources: list[dict[str, Any]] = []
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         sources = client.get(f"/projects/{project_id}/sources").json()["sources"]
@@ -55,7 +59,10 @@ def wait_until_indexed(client: TestClient, project_id: str, timeout: float = 15.
     raise AssertionError(f"import did not finish: {sources}")
 
 
-def wait_until_done(client: TestClient, project_id: str, timeout: float = 15.0) -> dict:
+def wait_until_done(
+    client: TestClient, project_id: str, timeout: float = 15.0
+) -> dict[str, Any]:
+    sources: list[dict[str, Any]] = []
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         sources = client.get(f"/projects/{project_id}/sources").json()["sources"]
@@ -192,6 +199,7 @@ def test_missing_file_is_reported_not_crashed(client, tmp_path):
     pdf.unlink()
     client.post(f"/projects/{project['id']}/sources/{source['id']}/retry")
 
+    detail: dict[str, Any] = {}
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         detail = client.get(f"/projects/{project['id']}/sources/{source['id']}").json()
@@ -252,6 +260,7 @@ def test_search_filters_by_source_type(client, tmp_path):
     client.post(
         f"/projects/{project['id']}/sources", json={"paths": [second], "source_type": "other"}
     )
+    rows: list[dict[str, Any]] = []
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         rows = client.get(f"/projects/{project['id']}/sources").json()["sources"]

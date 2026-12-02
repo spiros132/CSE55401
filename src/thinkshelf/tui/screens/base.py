@@ -6,7 +6,7 @@ dismiss result), so every screen narrows it here instead of repeating casts.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, cast, override
 
 from textual.screen import Screen
 
@@ -14,7 +14,8 @@ if TYPE_CHECKING:
     from thinkshelf.tui.app import ThinkShelf
 
 
-class BaseScreen(Screen):
+class BaseScreen(Screen[None]):
     @property
+    @override
     def app(self) -> ThinkShelf:
         return cast("ThinkShelf", super().app)

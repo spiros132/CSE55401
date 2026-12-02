@@ -1,4 +1,5 @@
 import json
+from typing import Any
 
 import httpx2
 
@@ -7,7 +8,7 @@ from thinkshelf.core.llm import ModelClient
 
 
 def test_chat_json_uses_prompt_and_validation_not_vendor_specific_json_mode():
-    seen: dict = {}
+    seen: dict[str, Any] = {}
 
     def handle(request: httpx2.Request) -> httpx2.Response:
         seen.update(json.loads(request.content))

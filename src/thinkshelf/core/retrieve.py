@@ -5,15 +5,34 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections import defaultdict
+from typing import TypedDict
 
 from thinkshelf.core import embed
 from thinkshelf.core.llm import ModelClient
+from thinkshelf.wire import Match, SearchHit, SearchOut, SourceType
 
 RRF_K = 60
 EXCERPT_CHARS = 240
 OVERFETCH = 5
 
 _TOKEN = re.compile(r"[0-9A-Za-z_]{2,}")
+
+
+class _Hydrated(TypedDict):
+    record_id: int
+    source_id: str
+    source_name: str
+    source_type: SourceType
+    path: str
+    page_no: int | None
+    title: str
+    summary: str
+    excerpt: str
+    model: str
+
+
+def _wanted(items: list[str] | None) -> bool:
+    return items is not None and len(items) > 0
 
 
 def _tokens(query: str) -> list[str]:
@@ -23,13 +42,17 @@ def _tokens(query: str) -> list[str]:
     return list(seen)
 
 
-def _filter_sql(source_types: list[str] | None, source_ids: list[str] | None) -> tuple[str, list]:
+def _filter_sql(
+    source_types: list[str] | None, source_ids: list[str] | None
+) -> tuple[str, list[str]]:
     clauses: list[str] = []
     params: list[str] = []
-    if source_types:
+    if _wanted(source_types):
+        assert source_types is not None
         clauses.append(f"s.source_type IN ({','.join('?' * len(source_types))})")
         params.extend(source_types)
-    if source_ids:
+    if _wanted(source_ids):
+        assert source_ids is not None
         clauses.append(f"s.id IN ({','.join('?' * len(source_ids))})")
         params.extend(source_ids)
     if not clauses:
@@ -72,7 +95,7 @@ def _semantic(
     limit: int,
 ) -> list[int]:
     hits = embed.query(
-        conn, embedder, query, limit * (OVERFETCH if source_types or source_ids else 1)
+        conn, embedder, query, limit * (OVERFETCH if _wanted(source_types) or _wanted(source_ids) else 1)
     )
     if not hits:
         return []
@@ -86,7 +109,7 @@ def _allowed_ids(
     source_types: list[str] | None,
     source_ids: list[str] | None,
 ) -> set[int]:
-    if not record_ids or not (source_types or source_ids):
+    if not record_ids or not (_wanted(source_types) or _wanted(source_ids)):
         return set(record_ids)
     extra, params = _filter_sql(source_types, source_ids)
     rows = conn.execute(
@@ -112,7 +135,7 @@ def _rrf(rankings: list[list[int]]) -> list[tuple[int, float, int]]:
     return [(record_id, score, matches[record_id]) for record_id, score in ordered]
 
 
-def _hydrate(conn: sqlite3.Connection, record_ids: list[int]) -> dict[int, dict]:
+def _hydrate(conn: sqlite3.Connection, record_ids: list[int]) -> dict[int, _Hydrated]:
     if not record_ids:
         return {}
     rows = conn.execute(
@@ -127,7 +150,7 @@ def _hydrate(conn: sqlite3.Connection, record_ids: list[int]) -> dict[int, dict]
         """,
         record_ids,
     ).fetchall()
-    hydrated = {}
+    hydrated: dict[int, _Hydrated] = {}
     for row in rows:
         excerpt = row["summary"] or row["text"][:EXCERPT_CHARS]
         hydrated[row["id"]] = {
@@ -153,7 +176,7 @@ def search(
     source_ids: list[str] | None = None,
     limit: int = 10,
     embedder: ModelClient | None = None,
-) -> dict:
+) -> SearchOut:
     query = query.strip()
     if not query:
         return {"results": [], "semantic_used": False}
@@ -166,18 +189,15 @@ def search(
     fused = _rrf([ranking for ranking in (lexical, semantic) if ranking])
     hydrated = _hydrate(conn, [record_id for record_id, _, _ in fused[:limit]])
 
-    results = []
+    results: list[SearchHit] = []
     for record_id, score, matches in fused[:limit]:
         record = hydrated.get(record_id)
         if record is None:
             continue
-        results.append(
-            {
-                **record,
-                "score": round(score, 6),
-                "matched": "both"
-                if matches > 1
-                else ("semantic" if semantic and record_id in semantic else "lexical"),
-            }
+        matched: Match = (
+            "both"
+            if matches > 1
+            else ("semantic" if semantic and record_id in semantic else "lexical")
         )
+        results.append({**record, "score": round(score, 6), "matched": matched})
     return {"results": results, "semantic_used": bool(semantic)}

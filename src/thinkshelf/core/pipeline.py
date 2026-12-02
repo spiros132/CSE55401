@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 from thinkshelf import paths
 from thinkshelf.core import db, embed, jobs, records, sources
@@ -12,6 +13,7 @@ from thinkshelf.core.config import NotConfigured, load_settings
 from thinkshelf.core.extract import EXTRACTOR_VERSION, extract
 from thinkshelf.core.llm import LLMError, ModelClient
 from thinkshelf.core.models import utcnow
+from thinkshelf.wire import SourceOut
 
 IMPORT = "import_source"
 TRANSFORM = "transform_source"
@@ -22,13 +24,13 @@ def _fail(conn: sqlite3.Connection, source_id: str, exc: Exception) -> None:
     sources.set_source_status(conn, source_id, "failed", error=str(exc)[:500])
 
 
-def _source(conn: sqlite3.Connection, payload: dict) -> dict | None:
-    return sources.get_source(conn, payload["source_id"])
+def _source(conn: sqlite3.Connection, payload: dict[str, Any]) -> SourceOut | None:
+    return sources.get_source(conn, str(payload["source_id"]))
 
 
-def run_import(project_id: str, payload: dict) -> None:
+def run_import(project_id: str, payload: dict[str, Any]) -> None:
     """Extract one source into sections, then hand it to the transform step."""
-    source_id = payload["source_id"]
+    source_id = str(payload["source_id"])
     if not paths.project_dir(project_id).is_dir():
         return  # project deleted while this job was queued
     conn = db.open_index_db(project_id)
@@ -71,9 +73,9 @@ def run_import(project_id: str, payload: dict) -> None:
         app.close()
 
 
-def run_transform(project_id: str, payload: dict) -> None:
+def run_transform(project_id: str, payload: dict[str, Any]) -> None:
     """Sections -> validated records, then hand it to the embedding step (FR-6, FR-22)."""
-    source_id = payload["source_id"]
+    source_id = str(payload["source_id"])
     if not paths.project_dir(project_id).is_dir():
         return
     conn = db.open_index_db(project_id)
@@ -121,9 +123,9 @@ def run_transform(project_id: str, payload: dict) -> None:
         app.close()
 
 
-def run_embed(project_id: str, payload: dict) -> None:
+def run_embed(project_id: str, payload: dict[str, Any]) -> None:
     """Embed records and finish the source. Without an embedding role the index stays lexical."""
-    source_id = payload["source_id"]
+    source_id = str(payload["source_id"])
     if not paths.project_dir(project_id).is_dir():
         return
     conn = db.open_index_db(project_id)
@@ -161,6 +163,6 @@ def run_embed(project_id: str, payload: dict) -> None:
 HANDLERS = {IMPORT: run_import, TRANSFORM: run_transform, EMBED: run_embed}
 
 
-def run(job: dict) -> None:
+def run(job: dict[str, Any]) -> None:
     """Dispatch one claimed job. Payload shape is per-kind."""
-    HANDLERS[job["kind"]](job["project_id"], json.loads(job["payload"]))
+    HANDLERS[str(job["kind"])](str(job["project_id"]), json.loads(str(job["payload"])))

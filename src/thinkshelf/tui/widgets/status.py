@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-from textual.widgets import Static
+from thinkshelf.wire import HealthOut
 
 
-def status_line(health: dict | None, daemon: str, error: str | None = None) -> str:
+def status_line(health: HealthOut | None, daemon: str, error: str | None = None) -> str:
     """Full detail for the boot screen: daemon state plus one line per model role."""
-    if error:
+    if error is not None and error != "":
         return f"[red]daemon[/]    unreachable\n         {error}"
-    if not health:
+    if health is None:
         return "daemon    starting…"
 
     lines = [f"daemon    ok · {health['data_dir']} · {daemon}"]
     for name, info in health["models"].items():
         if not info["configured"]:
             state = "not configured"
-        elif not info["reachable"]:
+        elif info["reachable"] is not True:
             state = f"[red]unreachable[/] · {info['model']} @ {info['base_url']}"
         elif info.get("model_available") is True:
             state = f"ready · {info['model']} @ {info['base_url']}"
@@ -28,7 +28,7 @@ def status_line(health: dict | None, daemon: str, error: str | None = None) -> s
     return "\n".join(lines)
 
 
-def summary(health: dict | None) -> str:
+def summary(health: HealthOut | None) -> str:
     """One line, always visible, so no output is mistaken for local (FR-23, FR-24)."""
     if health is None:
         return "connecting…"
@@ -36,8 +36,3 @@ def summary(health: dict | None) -> str:
     scope = "REMOTE" if health["remote_enabled"] else "local"
     models = "models: none configured" if not configured else f"models: {len(configured)}/3"
     return f"{scope} · {models} · {health['data_dir']}"
-
-
-class StatusBar(Static):
-    def on_mount(self) -> None:
-        self.update(summary(getattr(self.app, "health", None)))

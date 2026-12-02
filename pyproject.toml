@@ -13,6 +13,7 @@ dependencies = [
     "uvicorn>=0.55.0",
     "textual>=8.2.8",
     "httpx2>=2.16.2",
+    "rich>=15.0.0",
 ]
 
 [project.optional-dependencies]
@@ -40,8 +41,17 @@ line-length = 100
 src = ["src", "tests"]
 
 [tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "ANN"]
 # Textual declares BINDINGS/SCREENS as mutable class attributes by design.
 extend-ignore = ["RUF012"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ANN"]
+# The HTTP client's private seam returns decoded JSON, which is untyped until a method casts it.
+"src/thinkshelf/tui/client.py" = ["ANN401"]
+
+[tool.ty.rules]
+all = "error"
 
 [dependency-groups]
 dev = [

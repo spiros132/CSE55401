@@ -6,10 +6,20 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
+from typing import Any, Protocol, cast
 
 import httpx2
 
 from thinkshelf import paths
+from thinkshelf.wire import (
+    AddSourcesOut,
+    HealthOut,
+    ProjectOut,
+    ProvidersOut,
+    SearchOut,
+    SettingsOut,
+    SourceOut,
+)
 
 BASE_URL = "http://thinkshelf"
 
@@ -18,16 +28,54 @@ class DaemonError(RuntimeError):
     """A readable message from the daemon, safe to show in the UI."""
 
 
+class ClientProtocol(Protocol):
+    """What the TUI needs from a daemon. Tests implement this instead of the socket."""
+
+    sock: Path | None
+
+    def health(self) -> HealthOut: ...
+
+    def list_projects(self) -> list[ProjectOut]: ...
+
+    def create_project(self, name: str, description: str = "") -> ProjectOut: ...
+
+    def rename_project(self, project_id: str, name: str) -> ProjectOut: ...
+
+    def delete_project(self, project_id: str) -> None: ...
+
+    def list_sources(self, project_id: str) -> list[SourceOut]: ...
+
+    def search(
+        self, project_id: str, query: str, limit: int = 10, source_types: list[str] | None = None
+    ) -> SearchOut: ...
+
+    def get_settings(self) -> SettingsOut: ...
+
+    def get_providers(self) -> ProvidersOut: ...
+
+    def save_settings(
+        self, roles: dict[str, dict[str, str]], remote_enabled: bool = False
+    ) -> SettingsOut: ...
+
+    def add_sources(
+        self, project_id: str, paths: list[str], source_type: str
+    ) -> AddSourcesOut: ...
+
+    def retry_source(self, project_id: str, source_id: str) -> SourceOut: ...
+
+    def close(self) -> None: ...
+
+
 class DaemonClient:
     def __init__(self, sock: Path | None = None, timeout: float = 30.0) -> None:
-        self.sock = sock or paths.socket_path()
+        self.sock: Path | None = sock or paths.socket_path()
         self._http = httpx2.Client(
             base_url=BASE_URL,
             transport=httpx2.HTTPTransport(uds=str(self.sock)),
             timeout=timeout,
         )
 
-    def _call(self, method: str, path: str, **kwargs) -> dict | None:
+    def _call(self, method: str, path: str, **kwargs: Any) -> Any:
         response = self._http.request(method, path, **kwargs)
         if response.status_code >= 400:
             try:
@@ -37,56 +85,80 @@ class DaemonClient:
             raise DaemonError(str(detail))
         return response.json() if response.content else None
 
-    def _json(self, method: str, path: str, **kwargs) -> dict:
+    def _json(self, method: str, path: str, **kwargs: Any) -> Any:
         body = self._call(method, path, **kwargs)
         if body is None:
             raise DaemonError(f"daemon returned no body for {method} {path}")
         return body
 
-    def health(self) -> dict:
-        return self._json("GET", "/health")
+    def health(self) -> HealthOut:
+        return cast(HealthOut, self._json("GET", "/health"))
 
-    def list_projects(self) -> list[dict]:
-        return self._json("GET", "/projects")["projects"]
+    def list_projects(self) -> list[ProjectOut]:
+        return cast(list[ProjectOut], self._json("GET", "/projects")["projects"])
 
-    def create_project(self, name: str, description: str = "") -> dict:
-        return self._json("POST", "/projects", json={"name": name, "description": description})
+    def create_project(self, name: str, description: str = "") -> ProjectOut:
+        return cast(
+            ProjectOut,
+            self._json("POST", "/projects", json={"name": name, "description": description}),
+        )
 
-    def rename_project(self, project_id: str, name: str) -> dict:
-        return self._json("PATCH", f"/projects/{project_id}", json={"name": name})
+    def rename_project(self, project_id: str, name: str) -> ProjectOut:
+        return cast(
+            ProjectOut, self._json("PATCH", f"/projects/{project_id}", json={"name": name})
+        )
 
     def delete_project(self, project_id: str) -> None:
         self._call("DELETE", f"/projects/{project_id}")
 
-    def list_sources(self, project_id: str) -> list[dict]:
-        return self._json("GET", f"/projects/{project_id}/sources")["sources"]
+    def list_sources(self, project_id: str) -> list[SourceOut]:
+        return cast(
+            list[SourceOut], self._json("GET", f"/projects/{project_id}/sources")["sources"]
+        )
 
     def search(
         self, project_id: str, query: str, limit: int = 10, source_types: list[str] | None = None
-    ) -> dict:
-        return self._json(
-            "POST",
-            f"/projects/{project_id}/search",
-            json={"query": query, "limit": limit, "source_types": source_types},
+    ) -> SearchOut:
+        return cast(
+            SearchOut,
+            self._json(
+                "POST",
+                f"/projects/{project_id}/search",
+                json={"query": query, "limit": limit, "source_types": source_types},
+            ),
         )
 
-    def get_settings(self) -> dict:
-        return self._json("GET", "/settings")
+    def get_settings(self) -> SettingsOut:
+        return cast(SettingsOut, self._json("GET", "/settings"))
 
-    def save_settings(self, roles: dict, remote_enabled: bool = False) -> dict:
-        return self._json(
-            "PUT", "/settings", json={"roles": roles, "remote_enabled": remote_enabled}
+    def get_providers(self) -> ProvidersOut:
+        return cast(ProvidersOut, self._json("GET", "/providers"))
+
+    def save_settings(
+        self, roles: dict[str, dict[str, str]], remote_enabled: bool = False
+    ) -> SettingsOut:
+        return cast(
+            SettingsOut,
+            self._json(
+                "PUT", "/settings", json={"roles": roles, "remote_enabled": remote_enabled}
+            ),
         )
 
-    def add_sources(self, project_id: str, paths: list[str], source_type: str) -> dict:
-        return self._json(
-            "POST",
-            f"/projects/{project_id}/sources",
-            json={"paths": paths, "source_type": source_type},
+    def add_sources(self, project_id: str, paths: list[str], source_type: str) -> AddSourcesOut:
+        return cast(
+            AddSourcesOut,
+            self._json(
+                "POST",
+                f"/projects/{project_id}/sources",
+                json={"paths": paths, "source_type": source_type},
+            ),
         )
 
-    def retry_source(self, project_id: str, source_id: str) -> dict:
-        return self._json("POST", f"/projects/{project_id}/sources/{source_id}/retry")
+    def retry_source(self, project_id: str, source_id: str) -> SourceOut:
+        return cast(
+            SourceOut,
+            self._json("POST", f"/projects/{project_id}/sources/{source_id}/retry"),
+        )
 
     def close(self) -> None:
         self._http.close()

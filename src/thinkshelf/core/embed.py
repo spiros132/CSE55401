@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from typing import Any, cast
 
 from thinkshelf.core.db import transaction
 from thinkshelf.core.llm import ModelClient
@@ -20,7 +21,7 @@ class IndexStale(RuntimeError):
 
 def _meta(conn: sqlite3.Connection, key: str) -> str | None:
     row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
-    return row["value"] if row else None
+    return cast(str, row["value"]) if row is not None else None
 
 
 def _set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
@@ -71,12 +72,14 @@ def delete_vectors(conn: sqlite3.Connection, record_ids: list[int]) -> None:
             conn.execute("DELETE FROM vec_record WHERE rowid = ?", (record_id,))
 
 
-def embed_text(record: dict) -> str:
+def embed_text(record: dict[str, Any]) -> str:
     """Summary first, so the vector leans on the condensed claim rather than boilerplate."""
     return f"{record['summary']}\n{record['text'][:EMBED_MAX_CHARS]}".strip()
 
 
-def store_embeddings(conn: sqlite3.Connection, client: ModelClient, records: list[dict]) -> int:
+def store_embeddings(
+    conn: sqlite3.Connection, client: ModelClient, records: list[dict[str, Any]]
+) -> int:
     """Embed and store every record; returns how many vectors were written."""
     if not records:
         return 0

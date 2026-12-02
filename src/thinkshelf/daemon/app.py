@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from collections.abc import Generator
+from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, contextmanager
 
 import httpx2
@@ -12,13 +12,29 @@ from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from thinkshelf import __version__, paths
-from thinkshelf.core import config, db, jobs, projects, retrieve, sources
+from thinkshelf.core import config, db, jobs, projects, providers, retrieve, sources
 from thinkshelf.core.llm import ModelClient
 from thinkshelf.core.models import SOURCE_TYPES
 from thinkshelf.daemon import workers
+from thinkshelf.wire import (
+    AddSourcesOut,
+    HealthOut,
+    ModelProbe,
+    ProjectOut,
+    ProjectsOut,
+    ProviderModel,
+    ProvidersOut,
+    ProviderSummary,
+    Role,
+    RoleOut,
+    SearchOut,
+    SettingsOut,
+    SourceOut,
+    SourcesOut,
+)
 
 
-async def probe_role(role: config.ModelRole | None) -> dict[str, object]:
+async def probe_role(role: config.ModelRole | None) -> ModelProbe:
     """Report whether an endpoint answers and exposes its configured model (FR-24)."""
     if role is None:
         return {"configured": False, "reachable": None, "model_available": None}
@@ -113,7 +129,7 @@ class SearchIn(BaseModel):
 
 def create_app() -> FastAPI:
     @asynccontextmanager
-    async def lifespan(instance: FastAPI):
+    async def lifespan(instance: FastAPI) -> AsyncGenerator[None]:
         paths.ensure_data_dir()
         instance.state.conn = db.open_app_db()
         jobs.requeue_stale(instance.state.conn)
@@ -126,15 +142,15 @@ def create_app() -> FastAPI:
 
     app = FastAPI(title="ThinkShelf", version=__version__, lifespan=lifespan)
 
-    def require_project(conn: sqlite3.Connection, project_id: str) -> dict:
+    def require_project(conn: sqlite3.Connection, project_id: str) -> ProjectOut:
         project = projects.get_project(conn, project_id)
         if project is None:
             raise HTTPException(404, f"no such project: {project_id}")
         return project
 
     @app.get("/health")
-    async def health() -> dict[str, object]:
-        conn: sqlite3.Connection = app.state.conn
+    async def health() -> HealthOut:
+        conn = app.state.conn
         settings = config.load_settings(conn)
         probes = await asyncio.gather(*(probe_role(role) for role in settings.roles().values()))
         return {
@@ -147,19 +163,23 @@ def create_app() -> FastAPI:
         }
 
     @app.get("/settings")
-    def get_settings() -> dict:
+    def get_settings() -> SettingsOut:
         with app_conn() as conn:
             settings = config.load_settings(conn)
-        return {
-            "roles": {
-                name: None if role is None else role.__dict__
-                for name, role in settings.roles().items()
-            },
-            "remote_enabled": settings.remote_enabled,
+        roles: dict[Role, RoleOut | None] = {
+            name: None
+            if role is None
+            else {
+                "base_url": role.base_url,
+                "model": role.model,
+                "api_key_env": role.api_key_env,
+            }
+            for name, role in settings.roles().items()
         }
+        return {"roles": roles, "remote_enabled": settings.remote_enabled}
 
     @app.put("/settings")
-    def put_settings(body: SettingsIn) -> dict:
+    def put_settings(body: SettingsIn) -> SettingsOut:
         unknown = set(body.roles) - set(config.ROLES)
         if unknown:
             raise HTTPException(400, f"unknown model role(s): {', '.join(sorted(unknown))}")
@@ -179,13 +199,38 @@ def create_app() -> FastAPI:
             config.save_settings(conn, settings)
         return get_settings()
 
+    @app.get("/providers")
+    def list_providers() -> ProvidersOut:
+        with httpx2.Client(timeout=providers.TIMEOUT) as client:
+            found = providers.discover(client)
+        summary: list[ProviderSummary] = [
+            {"name": entry["name"], "reachable": entry["reachable"], "error": entry["error"]}
+            for entry in found
+        ]
+        # Filtered here so the TUI never has to know which type fills which role.
+        roles: dict[Role, list[ProviderModel]] = {}
+        for role in config.ROLES:
+            roles[role] = [
+                {
+                    "provider": entry["name"],
+                    "base_url": entry["base_url"],
+                    "model": model["model"],
+                    "type": model["type"],
+                    "vision": model["vision"],
+                    "loaded": model["loaded"],
+                }
+                for entry in found
+                for model in providers.for_role(entry["models"], role)
+            ]
+        return {"providers": summary, "roles": roles}
+
     @app.get("/projects")
-    def list_projects() -> dict:
+    def list_projects() -> ProjectsOut:
         with app_conn() as conn:
             return {"projects": projects.list_projects(conn)}
 
     @app.post("/projects", status_code=201)
-    def create_project(body: ProjectIn) -> dict:
+    def create_project(body: ProjectIn) -> ProjectOut:
         with app_conn() as conn:
             try:
                 return projects.create_project(conn, body.name, body.description)
@@ -193,12 +238,12 @@ def create_app() -> FastAPI:
                 raise HTTPException(400, str(exc)) from exc
 
     @app.get("/projects/{project_id}")
-    def get_project(project_id: str) -> dict:
+    def get_project(project_id: str) -> ProjectOut:
         with app_conn() as conn:
             return require_project(conn, project_id)
 
     @app.patch("/projects/{project_id}")
-    def patch_project(project_id: str, body: ProjectPatch) -> dict:
+    def patch_project(project_id: str, body: ProjectPatch) -> ProjectOut:
         with app_conn() as conn:
             try:
                 updated = projects.update_project(conn, project_id, body.name, body.description)
@@ -216,7 +261,7 @@ def create_app() -> FastAPI:
         return Response(status_code=204)
 
     @app.get("/projects/{project_id}/sources")
-    def list_sources(project_id: str) -> dict:
+    def list_sources(project_id: str) -> SourcesOut:
         with app_conn() as app_db_conn:
             require_project(app_db_conn, project_id)
             index = db.open_index_db(project_id)
@@ -226,7 +271,7 @@ def create_app() -> FastAPI:
                 index.close()
 
     @app.post("/projects/{project_id}/sources", status_code=201)
-    def add_sources(project_id: str, body: SourcesIn) -> dict:
+    def add_sources(project_id: str, body: SourcesIn) -> AddSourcesOut:
         with app_conn() as app_db_conn:
             require_project(app_db_conn, project_id)
             index = db.open_index_db(project_id)
@@ -241,7 +286,7 @@ def create_app() -> FastAPI:
                 index.close()
 
     @app.get("/projects/{project_id}/sources/{source_id}")
-    def get_source(project_id: str, source_id: str) -> dict:
+    def get_source(project_id: str, source_id: str) -> dict[str, object]:
         with app_conn() as app_db_conn:
             require_project(app_db_conn, project_id)
             index = db.open_index_db(project_id)
@@ -254,7 +299,7 @@ def create_app() -> FastAPI:
                 index.close()
 
     @app.post("/projects/{project_id}/search")
-    def search(project_id: str, body: SearchIn) -> dict:
+    def search(project_id: str, body: SearchIn) -> SearchOut:
         with app_conn() as app_db_conn:
             require_project(app_db_conn, project_id)
             role = config.load_settings(app_db_conn).embedding
@@ -272,7 +317,7 @@ def create_app() -> FastAPI:
             index.close()
 
     @app.post("/projects/{project_id}/sources/{source_id}/retry")
-    def retry_source(project_id: str, source_id: str) -> dict:
+    def retry_source(project_id: str, source_id: str) -> SourceOut:
         with app_conn() as app_db_conn:
             require_project(app_db_conn, project_id)
             index = db.open_index_db(project_id)

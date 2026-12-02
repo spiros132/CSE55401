@@ -142,7 +142,7 @@ def transaction(conn: sqlite3.Connection) -> Generator[sqlite3.Connection]:
 
 def migrate(conn: sqlite3.Connection, schema: dict[int, str]) -> int:
     """Apply pending versions. DDL is IF NOT EXISTS, so a crash mid-migration is rerunnable."""
-    current = conn.execute("PRAGMA user_version").fetchone()[0]
+    current = int(conn.execute("PRAGMA user_version").fetchone()[0])
     for version in sorted(schema):
         if version <= current:
             continue

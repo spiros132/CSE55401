@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from typing import Any, cast
 
 import httpx2
 
@@ -16,7 +17,7 @@ class LLMError(RuntimeError):
     """A model call failed in a way the user can act on."""
 
 
-def parse_json_object(content: str) -> dict:
+def parse_json_object(content: str) -> dict[str, Any]:
     """Models like to wrap JSON in prose or fences; take the outermost object."""
     text = content.strip()
     if text.startswith("```"):
@@ -38,10 +39,10 @@ class ModelClient:
     def __init__(self, role: ModelRole, http: httpx2.Client | None = None) -> None:
         self.role = role
         self._http = http or httpx2.Client(base_url=role.base_url.rstrip("/"), timeout=CHAT_TIMEOUT)
-        if role.api_key_env and (key := os.environ.get(role.api_key_env)):
+        if role.api_key_env is not None and (key := os.environ.get(role.api_key_env, "")):
             self._http.headers["Authorization"] = f"Bearer {key}"
 
-    def _post(self, path: str, payload: dict) -> dict:
+    def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         try:
             response = self._http.post(path, json=payload)
         except (httpx2.HTTPError, httpx2.InvalidURL) as exc:
@@ -56,7 +57,7 @@ class ModelClient:
         except ValueError as exc:
             raise LLMError(f"{self.role.model} returned a non-JSON body") from exc
 
-    def chat_json(self, system: str, user: str) -> dict:
+    def chat_json(self, system: str, user: str) -> dict[str, Any]:
         body = self._post(
             "/chat/completions",
             {
@@ -84,4 +85,4 @@ class ModelClient:
             raise LLMError(
                 f"{self.role.model} returned {len(vectors)} embeddings for {len(texts)} inputs"
             )
-        return vectors
+        return cast(list[list[float]], vectors)

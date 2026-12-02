@@ -5,8 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from thinkshelf.wire import SourceType, Status
+
 # FR-2 classification
-SOURCE_TYPES = (
+SOURCE_TYPES: tuple[SourceType, ...] = (
     "paper",
     "slide_deck",
     "personal_note",
@@ -18,7 +20,14 @@ SOURCE_TYPES = (
 )
 
 # FR-9
-STATUSES = ("pending", "processing", "indexed", "partial", "failed", "missing")
+STATUSES: tuple[Status, ...] = (
+    "pending",
+    "processing",
+    "indexed",
+    "partial",
+    "failed",
+    "missing",
+)
 
 
 @dataclass(slots=True)

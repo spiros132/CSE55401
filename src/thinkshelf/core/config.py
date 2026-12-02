@@ -7,7 +7,9 @@ import sqlite3
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
-ROLES = ("embedding", "small", "large")
+from thinkshelf.wire import Role
+
+ROLES: tuple[Role, ...] = ("embedding", "small", "large")
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
@@ -58,7 +60,7 @@ class Settings:
     large: ModelRole | None = None
     remote_enabled: bool = False
 
-    def roles(self) -> dict[str, ModelRole | None]:
+    def roles(self) -> dict[Role, ModelRole | None]:
         return {name: getattr(self, name) for name in ROLES}
 
 
