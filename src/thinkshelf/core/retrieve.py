@@ -7,7 +7,7 @@ import sqlite3
 from collections import defaultdict
 from typing import TypedDict
 
-from thinkshelf.core import embed
+from thinkshelf.core import embed, graph
 from thinkshelf.core.llm import ModelClient
 from thinkshelf.wire import Match, SearchHit, SearchOut, SourceType
 
@@ -186,8 +186,17 @@ def search(
     if embedder is not None:
         semantic = _semantic(conn, embedder, query, source_types, source_ids, limit)
 
-    fused = _rrf([ranking for ranking in (lexical, semantic) if ranking])
+    # Third ranking: concepts shared with the strongest hits, so related material surfaces
+    # even when the query words never appear in it (FR-17).
+    seeds = [record_id for record_id, _, _ in _rrf([lexical, semantic])][:limit]
+    neighbours = graph.neighbours(conn, seeds, limit)
+    keep = _allowed_ids(conn, neighbours, source_types, source_ids)
+    linked = [record_id for record_id in neighbours if record_id in keep]
+
+    fused = _rrf([ranking for ranking in (lexical, semantic, linked) if ranking])
     hydrated = _hydrate(conn, [record_id for record_id, _, _ in fused[:limit]])
+    semantic_ids = set(semantic)
+    linked_ids = set(linked)
 
     results: list[SearchHit] = []
     for record_id, score, matches in fused[:limit]:
@@ -197,7 +206,31 @@ def search(
         matched: Match = (
             "both"
             if matches > 1
-            else ("semantic" if semantic and record_id in semantic else "lexical")
+            else (
+                "graph"
+                if record_id in linked_ids
+                else ("semantic" if record_id in semantic_ids else "lexical")
+            )
         )
         results.append({**record, "score": round(score, 6), "matched": matched})
     return {"results": results, "semantic_used": bool(semantic)}
+
+
+def related_hits(conn: sqlite3.Connection, record_id: int, limit: int = 10) -> list[SearchHit]:
+    """Records connected to one record, explained by the concepts they share (FR-17)."""
+    neighbours = graph.related(conn, record_id, limit)
+    hydrated = _hydrate(conn, [neighbour for neighbour, _, _ in neighbours])
+    results: list[SearchHit] = []
+    for neighbour, shared, weight in neighbours:
+        record = hydrated.get(neighbour)
+        if record is None:
+            continue
+        results.append(
+            {
+                **record,
+                "excerpt": f"shares concepts: {shared}"[:EXCERPT_CHARS],
+                "score": round(weight, 6),
+                "matched": "graph",
+            }
+        )
+    return results

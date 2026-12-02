@@ -22,6 +22,7 @@ from thinkshelf.wire import (
     ModelProbe,
     ProjectOut,
     ProjectsOut,
+    RelatedOut,
     ProviderModel,
     ProvidersOut,
     ProviderSummary,
@@ -315,6 +316,19 @@ def create_app() -> FastAPI:
             )
         finally:
             index.close()
+
+    @app.get("/projects/{project_id}/records/{record_id}/related")
+    def related(project_id: str, record_id: int) -> RelatedOut:
+        with app_conn() as app_db_conn:
+            require_project(app_db_conn, project_id)
+        index = db.open_index_db(project_id)
+        try:
+            results = retrieve.related_hits(index, record_id)
+        finally:
+            index.close()
+        if not results:
+            raise HTTPException(404, f"no material related to record {record_id}")
+        return {"results": results}
 
     @app.post("/projects/{project_id}/sources/{source_id}/retry")
     def retry_source(project_id: str, source_id: str) -> SourceOut:

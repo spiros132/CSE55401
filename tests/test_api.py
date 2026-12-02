@@ -254,6 +254,33 @@ def test_search_returns_generated_records_with_page_locations(client, tmp_path):
     assert hit["model"] == "stub-small"
 
 
+def test_related_material_is_cited_and_explained(client, tmp_path):
+    client, _ = client
+    project = client.post("/projects", json={"name": "Related"}).json()
+    pdf = make_pdf(
+        tmp_path / "retrieval.pdf",
+        [
+            "Sparse retrieval compares dense retrieval baselines.",
+            "Retrieval evaluation uses recall at five.",
+        ],
+    )
+    client.post(f"/projects/{project['id']}/sources", json={"paths": [pdf]})
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+    hit = client.post(
+        f"/projects/{project['id']}/search", json={"query": "sparse", "limit": 5}
+    ).json()["results"][0]
+
+    response = client.get(f"/projects/{project['id']}/records/{hit['record_id']}/related")
+
+    assert response.status_code == 200
+    related = response.json()["results"][0]
+    assert related["page_no"] == 2
+    assert related["excerpt"].startswith("shares concepts:")
+    assert related["matched"] == "graph"
+    assert related["source_name"] == "retrieval.pdf"
+    assert client.get(f"/projects/{project['id']}/records/9999/related").status_code == 404
+
+
 def test_search_filters_by_source_type(client, tmp_path):
     client, _ = client
     project = client.post("/projects", json={"name": "Filtered retrieval"}).json()

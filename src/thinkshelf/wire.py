@@ -22,7 +22,7 @@ SourceType = Literal[
 Status = Literal["pending", "processing", "indexed", "partial", "failed", "missing"]
 Role = Literal["embedding", "small", "large"]
 ModelType = Literal["llm", "embedding"]
-Match = Literal["lexical", "semantic", "both"]
+Match = Literal["lexical", "semantic", "both", "graph"]
 
 
 class ProjectOut(TypedDict):
@@ -78,6 +78,10 @@ class SearchHit(TypedDict):
 class SearchOut(TypedDict):
     results: list[SearchHit]
     semantic_used: bool
+
+
+class RelatedOut(TypedDict):
+    results: list[SearchHit]
 
 
 class ProjectsOut(TypedDict):

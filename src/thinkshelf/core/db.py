@@ -99,7 +99,25 @@ CREATE INDEX IF NOT EXISTS record_source ON record (source_id, ordinal);
 CREATE VIRTUAL TABLE IF NOT EXISTS record_fts USING fts5(text, summary);
 """
 
-INDEX_MIGRATIONS: dict[int, str] = {1: INDEX_SCHEMA_V1, 2: INDEX_SCHEMA_V2}
+INDEX_SCHEMA_V3 = """
+-- Concepts come from record keywords; links are derived at query time, never stored,
+-- so a common term cannot blow the index up into record pairs (FR-17).
+CREATE TABLE IF NOT EXISTS concept (
+    id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    df   INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS record_concept (
+    record_id  INTEGER NOT NULL REFERENCES record (id) ON DELETE CASCADE,
+    concept_id INTEGER NOT NULL REFERENCES concept (id) ON DELETE CASCADE,
+    PRIMARY KEY (record_id, concept_id)
+);
+
+CREATE INDEX IF NOT EXISTS record_concept_concept ON record_concept (concept_id);
+"""
+
+INDEX_MIGRATIONS: dict[int, str] = {1: INDEX_SCHEMA_V1, 2: INDEX_SCHEMA_V2, 3: INDEX_SCHEMA_V3}
 
 
 def connect(path: Path, *, vectors: bool = False) -> sqlite3.Connection:

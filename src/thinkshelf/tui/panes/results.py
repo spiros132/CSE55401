@@ -48,5 +48,11 @@ class ResultsPane(BasePane):
             message = ""
         self.query_one("#results-empty", Static).update(message)
 
+    def selected(self) -> SearchHit | None:
+        table = self.query_one(DataTable)
+        if not self.results or table.cursor_row >= len(self.results):
+            return None
+        return self.results[table.cursor_row]
+
     def focus_list(self) -> None:
         self.query_one(DataTable).focus()

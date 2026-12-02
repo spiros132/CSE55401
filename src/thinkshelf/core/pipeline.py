@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from thinkshelf import paths
-from thinkshelf.core import db, embed, jobs, records, sources
+from thinkshelf.core import db, embed, graph, jobs, records, sources
 from thinkshelf.core.config import NotConfigured, load_settings
 from thinkshelf.core.extract import EXTRACTOR_VERSION, extract
 from thinkshelf.core.llm import LLMError, ModelClient
@@ -105,6 +105,7 @@ def run_transform(project_id: str, payload: dict[str, Any]) -> None:
 
             built, rejected = records.build_records(conn, client, source_id)
             records.store_records(conn, source_id, built)
+            graph.reindex(conn, source_id)
         except (LLMError, RuntimeError) as exc:
             _fail(conn, source_id, exc)
             raise

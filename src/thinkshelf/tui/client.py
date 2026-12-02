@@ -16,6 +16,7 @@ from thinkshelf.wire import (
     HealthOut,
     ProjectOut,
     ProvidersOut,
+    RelatedOut,
     SearchOut,
     SettingsOut,
     SourceOut,
@@ -62,6 +63,8 @@ class ClientProtocol(Protocol):
     ) -> AddSourcesOut: ...
 
     def retry_source(self, project_id: str, source_id: str) -> SourceOut: ...
+
+    def related(self, project_id: str, record_id: int) -> RelatedOut: ...
 
     def close(self) -> None: ...
 
@@ -158,6 +161,11 @@ class DaemonClient:
         return cast(
             SourceOut,
             self._json("POST", f"/projects/{project_id}/sources/{source_id}/retry"),
+        )
+
+    def related(self, project_id: str, record_id: int) -> RelatedOut:
+        return cast(
+            RelatedOut, self._json("GET", f"/projects/{project_id}/records/{record_id}/related")
         )
 
     def close(self) -> None:

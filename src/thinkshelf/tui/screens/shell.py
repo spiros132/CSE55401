@@ -15,7 +15,7 @@ from textual import work
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widget import Widget
-from textual.widgets import ContentSwitcher, Input, Label, ListItem, ListView, Static
+from textual.widgets import ContentSwitcher, DataTable, Input, Label, ListItem, ListView, Static
 
 from thinkshelf.tui.client import DaemonError
 from thinkshelf.tui.panes.results import ResultsPane
@@ -32,7 +32,7 @@ ACTIVE: set[Status] = {"pending", "processing"}
 
 SIDEBAR_HINTS = "enter open · n new · e rename · d delete · / search · s settings · ? help"
 SOURCES_HINTS = "a add · R retry · o open · / search · esc projects · ? help"
-RESULTS_HINTS = "↑↓ result · esc sources · / new search · ? help"
+RESULTS_HINTS = "enter related · ↑↓ result · esc back · / new search · ? help"
 SETTINGS_HINTS = "tab fields · ctrl+s save · c check · r rescan · esc sources"
 INPUT_HINTS = "enter run · esc cancel"
 
@@ -60,6 +60,7 @@ class ShellScreen(BaseScreen):
         self.project: ProjectOut | None = None
         self.sources: list[SourceOut] = []
         self.query_text = ""
+        self.previous: tuple[str, list[SearchHit], bool] | None = None
 
     @override
     def compose(self) -> ComposeResult:
@@ -327,8 +328,33 @@ class ShellScreen(BaseScreen):
         )
 
     def _show_results(self, query: str, results: list[SearchHit], semantic_used: bool) -> None:
+        self.previous = None
         self.query_text = query
         self.results_pane.show(query, results, semantic_used)
+        self._set_pane("results")
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        if event.data_table.id == "results-table":
+            self.action_related()
+
+    def action_related(self) -> None:
+        record = self.results_pane.selected()
+        if record is not None and self.project is not None:
+            self._related(self.project["id"], int(record["record_id"]))
+
+    @work(thread=True, exclusive=True)
+    def _related(self, project_id: str, record_id: int) -> None:
+        try:
+            response = self.app.client.related(project_id, record_id)
+        except DaemonError as exc:
+            self.app.call_from_thread(self.app.notify, str(exc), severity="error")
+            return
+        self.app.call_from_thread(self._show_related, response["results"])
+
+    def _show_related(self, results: list[SearchHit]) -> None:
+        self.previous = (self.query_text, self.results_pane.results, True)
+        self.query_text = "related material"
+        self.results_pane.show("related material", results, True)
         self._set_pane("results")
 
     # --- chrome and focus -------------------------------------------------
@@ -411,6 +437,11 @@ class ShellScreen(BaseScreen):
         self.app.push_screen(HelpScreen())
 
     def action_escape(self) -> None:
+        if self.previous is not None and self.current_pane == "results":
+            query, results, semantic_used = self.previous
+            self.previous = None
+            self._show_results(query, results, semantic_used)
+            return
         if self.query_one("#prompt", Input).has_focus:
             self.query_one("#prompt", Input).value = ""
             self._set_pane(self.current_pane)

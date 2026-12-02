@@ -13,6 +13,7 @@ from thinkshelf.wire import (
     HealthOut,
     ProjectOut,
     ProvidersOut,
+    RelatedOut,
     SearchOut,
     SettingsOut,
     SourceOut,
@@ -237,6 +238,26 @@ class FakeClient:
     def retry_source(self, project_id: str, source_id: str) -> SourceOut:
         return SOURCES[0]
 
+    def related(self, project_id: str, record_id: int) -> RelatedOut:
+        return {
+            "results": [
+                {
+                    "record_id": 2,
+                    "source_id": "s2",
+                    "source_name": "notes.pdf",
+                    "source_type": "personal_note",
+                    "path": "/tmp/notes.pdf",
+                    "page_no": None,
+                    "title": "Attention notes",
+                    "summary": "Notes on attention",
+                    "excerpt": "shares concepts: attention, memory",
+                    "model": "stub-small",
+                    "score": 0.5,
+                    "matched": "graph",
+                }
+            ]
+        }
+
     def close(self) -> None:
         self.closed = True
 
@@ -318,6 +339,37 @@ async def test_search_prompt_pushes_results_into_the_same_screen():
         await pilot.press("escape")
         await pilot.pause()
         assert screen.query_one("#sources-table", DataTable).row_count == 2
+
+
+async def test_enter_on_a_result_shows_related_material_and_escape_restores():
+    app = ThinkShelf(client=FakeClient(), autostart=False)
+    async with app.run_test(size=(120, 32)) as pilot:
+        screen = await open_shell(app, pilot)
+        await open_project(app, pilot, screen)
+        await pilot.press("/", *"attention", "enter")
+        table = screen.query_one("#results-table", DataTable)
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if table.row_count:
+                break
+
+        await pilot.press("enter")
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if table.row_count == 1 and "related material" in str(
+                screen.query_one("#crumb", Static).content
+            ):
+                break
+
+        row = table.get_row("2")
+        assert row[0] == "notes.pdf"
+        assert row[3] == "graph"
+        assert "shares concepts" in str(row[2])
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert "results “attention”" in str(screen.query_one("#crumb", Static).content)
+        assert table.get_row("1")[0] == "paper.pdf"
 
 
 async def test_settings_pane_preselects_the_saved_discovered_model():
