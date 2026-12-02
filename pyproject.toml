@@ -14,6 +14,7 @@ dependencies = [
     "textual>=8.2.8",
     "httpx2>=2.16.2",
     "rich>=15.0.0",
+    "pymupdf4llm==2.2",
 ]
 
 [project.optional-dependencies]

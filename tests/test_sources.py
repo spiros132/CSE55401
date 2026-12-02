@@ -5,6 +5,7 @@ import pytest
 
 from thinkshelf import paths
 from thinkshelf.core import db, sources
+from thinkshelf.core.extract import EXTRACTOR_VERSION
 
 
 def make_pdf(path, text="hello world") -> str:
@@ -54,7 +55,10 @@ def test_unchanged_source_is_not_re_queued(store, tmp_path):
     pdf = make_pdf(tmp_path / "paper.pdf")
     sources.add_sources(app, index, project_id, [pdf], "paper")
     with index:
-        index.execute("UPDATE source SET status = 'indexed', extractor_version = '1'")
+        index.execute(
+            "UPDATE source SET status = 'indexed', extractor_version = ?",
+            (EXTRACTOR_VERSION,),
+        )
 
     result = sources.add_sources(app, index, project_id, [pdf], "paper")
 

@@ -7,7 +7,7 @@ from pathlib import Path
 from thinkshelf.core.extract.pdf import extract_pdf
 from thinkshelf.core.models import Section
 
-EXTRACTOR_VERSION = "1"
+EXTRACTOR_VERSION = "2"
 
 SUPPORTED_SUFFIXES = frozenset({".pdf"})
 

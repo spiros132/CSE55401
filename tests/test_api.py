@@ -75,7 +75,13 @@ def wait_until_done(
 def test_pdf_reaches_indexed_with_sections(client, tmp_path):
     client, _ = client
     project = client.post("/projects", json={"name": "Thesis"}).json()
-    pdf = make_pdf(tmp_path / "paper.pdf")
+    pdf = make_pdf(
+        tmp_path / "paper.pdf",
+        [
+            "\n".join(f"first page line {line}" for line in range(25)),
+            "\n".join(f"second page line {line}" for line in range(25)),
+        ],
+    )
 
     added = client.post(
         f"/projects/{project['id']}/sources", json={"paths": [pdf], "source_type": "paper"}
