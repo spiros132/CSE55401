@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from platformdirs import PlatformDirs
 
 APP_NAME = "thinkshelf"
-
+APP_AUTHOR = "spiros132"
 
 def data_dir() -> Path:
     """Everything ThinkShelf writes lives under one directory (FR-23)."""
@@ -14,9 +15,9 @@ def data_dir() -> Path:
     if override is not None and override != "":
         # Absolute, so a daemon started from another directory still finds the same store.
         return Path(override).expanduser().resolve()
-    base = os.environ.get("XDG_DATA_HOME")
-    root = Path(base).expanduser() if base is not None and base != "" else Path.home() / ".local" / "share"
-    return root / APP_NAME
+
+    dirs = PlatformDirs(APP_NAME, APP_AUTHOR)
+    return dirs.user_data_path
 
 
 def app_db_path() -> Path:
