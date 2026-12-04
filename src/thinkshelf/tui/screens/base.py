@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar, cast, override
 
-from textual.containers import Horizontal
-from textual.screen import Screen
+from textual.containers import Horizontal, Vertical
+from textual.screen import ModalScreen, Screen
 from textual.widget import Widget
 from textual.widgets import Input, Static
 
@@ -20,6 +20,35 @@ if TYPE_CHECKING:
     from thinkshelf.tui.app import ThinkShelf
 
 INPUT_HINTS = "enter run · esc cancel"
+
+
+class BaseModal[ResultT](ModalScreen[ResultT]):
+    """A popup centered on the screen inside a bordered box (``#dialog``).
+
+    Subclasses compose their content through ``self.dialog(...)`` and size the box
+    with their own ``CSS`` (subclass CSS overrides the shared defaults below).
+    """
+
+    DEFAULT_CSS = """
+    BaseModal {
+        align: center middle;
+    }
+
+    #dialog {
+        height: auto;
+        border: solid $panel;
+        background: $surface;
+        padding: 1 1;
+    }
+    #dialog .title { text-style: bold; }
+    #dialog .hint { color: $text-muted; }
+    #dialog .buttons { height: auto; align-horizontal: right; padding-top: 1; }
+    #dialog .buttons Button { margin-left: 1; }
+    """
+
+    def dialog(self, *content: Widget) -> Vertical:
+        """The bordered popup box; subclass CSS sizes it."""
+        return Vertical(*content, id="dialog")
 
 
 class BaseScreen(Screen[None]):

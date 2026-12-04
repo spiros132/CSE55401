@@ -5,26 +5,18 @@ from __future__ import annotations
 from typing import override
 
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
-from textual.screen import ModalScreen
+from textual.containers import Horizontal
 from textual.widgets import Button, Input, Label, Static
 
+from thinkshelf.tui.screens.base import BaseModal
 
-class ConfirmScreen(ModalScreen[bool]):
+
+class ConfirmScreen(BaseModal[bool]):
     """A yes/no question for destructive actions that need no typed confirmation."""
 
     BINDINGS = [("escape", "cancel", "Cancel")]
     CSS = """
-    #dialog {
-        width: 50;
-        height: auto;
-        border: solid $panel;
-        background: $surface;
-    }
-    #dialog .title { text-style: bold; }
-    #dialog .hint { color: $text-muted; }
-    .buttons { height: auto; align-horizontal: right; padding-top: 1; }
-    .buttons Button { margin-left: 1; }
+    #dialog { width: 50; }
     """
 
     def __init__(self, title: str, message: str, ok: str = "Remove") -> None:
@@ -34,8 +26,9 @@ class ConfirmScreen(ModalScreen[bool]):
         self._ok = ok
 
     @override
+    @override
     def compose(self) -> ComposeResult:
-        yield Vertical(
+        yield self.dialog(
             Label(self._title, classes="title"),
             Static(self._message, classes="hint"),
             Horizontal(
@@ -43,7 +36,6 @@ class ConfirmScreen(ModalScreen[bool]):
                 Button(self._ok, id="ok", variant="error"),
                 classes="buttons",
             ),
-            id="dialog",
         )
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
@@ -53,28 +45,11 @@ class ConfirmScreen(ModalScreen[bool]):
         self.dismiss(False)
 
 
-class PromptScreen(ModalScreen[str | None]):
+class PromptScreen(BaseModal[str | None]):
     BINDINGS = [("escape", "cancel", "Cancel")]
 
     CSS = """
-    PromptScreen {
-        align: center middle;
-    }
-
-    #dialog {
-        width: 60;
-        height: auto;
-        padding: 0 1;
-        border: solid $panel;
-        background: $surface;
-    }
-    #dialog .title { text-style: bold; }
-    .buttons {
-        height: auto;
-        align-horizontal: right;
-        padding-top: 1;
-    }
-
+    #dialog { width: 60; padding: 0 1; }
     """
 
     def __init__(self, title: str, *, label: str = "Name", value: str = "") -> None:
@@ -84,8 +59,9 @@ class PromptScreen(ModalScreen[str | None]):
         self._value = value
 
     @override
+    @override
     def compose(self) -> ComposeResult:
-        yield Vertical(
+        yield self.dialog(
             Label(self._title, classes="title"),
             Label(self._label),
             Input(value=self._value, id="value"),
@@ -94,7 +70,6 @@ class PromptScreen(ModalScreen[str | None]):
                 Button("OK", id="ok", variant="primary"),
                 classes="buttons",
             ),
-            id="dialog",
         )
 
     def on_mount(self) -> None:
@@ -116,4 +91,3 @@ class PromptScreen(ModalScreen[str | None]):
         text = self.query_one(Input).value.strip()
         if text:
             self.dismiss(text)
-

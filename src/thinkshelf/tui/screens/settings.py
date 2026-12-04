@@ -7,10 +7,10 @@ from typing import TYPE_CHECKING, ClassVar, cast, override
 from textual import work
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, Select, Static
 
 from thinkshelf.tui.client import DaemonError
+from thinkshelf.tui.screens.base import BaseModal
 from thinkshelf.wire import HealthOut, ProviderModel, ProvidersOut, Role, SettingsOut
 
 if TYPE_CHECKING:
@@ -20,7 +20,7 @@ ROLE_NAMES: tuple[Role, ...] = ("embedding", "chat")
 MANUAL = "manual"
 
 
-class SettingsScreen(ModalScreen[None]):
+class SettingsScreen(BaseModal[None]):
     """Configured in the middle of whatever screen opened it; esc dismisses."""
 
     BINDINGS = [
@@ -31,18 +31,7 @@ class SettingsScreen(ModalScreen[None]):
     ]
     HINTS: ClassVar[str] = "tab fields · ctrl+s save · c check · r rescan · esc close"
     CSS = """
-    SettingsScreen {
-        align: center middle;
-    }
-
-    #dialog {
-        width: 70%;
-        height: 80%;
-        padding: 1 1;
-        border: solid $panel;
-        background: $surface;
-    }
-    #dialog .title { text-style: bold; }
+    #dialog { width: 70%; height: 80%; }
     #roles { height: auto; }
     #roles Select { margin-bottom: 1; }
     #roles Label { padding: 0 1; }
@@ -62,7 +51,7 @@ class SettingsScreen(ModalScreen[None]):
 
     @override
     def compose(self) -> ComposeResult:
-        yield Vertical(
+        yield self.dialog(
             Label("Model settings", classes="title"),
             Vertical(
                 *(
@@ -94,7 +83,6 @@ class SettingsScreen(ModalScreen[None]):
                 id="buttons",
             ),
             Static(self.HINTS, id="settings-hints"),
-            id="dialog",
         )
 
     def on_mount(self) -> None:

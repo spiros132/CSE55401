@@ -508,6 +508,10 @@ async def test_d_removes_the_selected_source_after_confirmation():
         await pilot.pause()
         assert isinstance(app.screen, ConfirmScreen)
         assert client.deleted == []
+        # every popup sits centered in the screen (BaseModal)
+        dialog = app.screen.query_one("#dialog")
+        assert dialog.region.x == (120 - dialog.region.width) // 2
+        assert dialog.region.y > 0
 
         await pilot.click("#ok")
         table = screen.query_one("#sources-table", DataTable)

@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import TypedDict, override
 
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
-from textual.screen import ModalScreen
+from textual.containers import Horizontal
 from textual.widgets import Button, Checkbox, DirectoryTree, Label, Select, Static
 
 from thinkshelf.paths import is_hidden
+from thinkshelf.tui.screens.base import BaseModal
 
 
 class AddSourceRequest(TypedDict):
@@ -37,26 +37,13 @@ class SourceTree(DirectoryTree):
         ]
 
 
-class AddSourceScreen(ModalScreen[AddSourceRequest | None]):
+class AddSourceScreen(BaseModal[AddSourceRequest | None]):
     """Pick a file or folder; Enter on either one adds it."""
 
     BINDINGS = [("escape", "cancel", "Cancel")]
     CSS = """
-    AddSourceScreen {
-        align: center middle;
-    }
-    
-    #dialog {
-        width: 70%;
-        height: 80%;
-        padding: 1 1;
-        border: solid $panel;
-        background: $surface;
-    }
-    #dialog .title { text-style: bold; }
-    #dialog .hint { color: $text-muted; }
+    #dialog { width: 70%; height: 80%; }
     #tree { height: 1fr; }
-    .buttons { height: auto; align-horizontal: right; padding-top: 1; }
     """
 
     def __init__(
@@ -72,7 +59,7 @@ class AddSourceScreen(ModalScreen[AddSourceRequest | None]):
 
     @override
     def compose(self) -> ComposeResult:
-        yield Vertical(
+        yield self.dialog(
             Label("Add material", classes="title"),
             Static(
                 "enter adds the highlighted file or folder · → expands a folder · "
@@ -88,7 +75,6 @@ class AddSourceScreen(ModalScreen[AddSourceRequest | None]):
             ),
             Checkbox("Copy into project", value=False, id="copy"),
             Horizontal(Button("Cancel", id="cancel"), classes="buttons"),
-            id="dialog",
         )
 
     def on_mount(self) -> None:
