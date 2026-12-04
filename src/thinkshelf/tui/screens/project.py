@@ -67,7 +67,13 @@ class ProjectScreen(BaseScreen):
     def compose(self) -> ComposeResult:
         yield self.topbar(self.crumb())
         with Vertical():
-            yield DataTable(id="sources-table", cursor_type="row", zebra_stripes=False)
+            yield DataTable(
+                id="sources-table",
+                cursor_type="row",
+                zebra_stripes=False,
+                # Keep the per-row status colors visible under the row cursor.
+                cursor_foreground_priority="renderable",
+            )
             yield Static("", id="sources-empty")
         yield Input(placeholder="Search this project…", id="prompt")
         yield self.hints_line()

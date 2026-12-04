@@ -373,6 +373,26 @@ async def test_projects_screen_lands_on_the_project_list():
     assert client.closed
 
 
+async def test_refresh_keeps_the_first_row_highlighted():
+    app = ThinkShelf(client=FakeClient(), autostart=False)
+    async with app.run_test(size=(120, 32)) as pilot:
+        screen = await open_projects(app, pilot)
+        view = screen.query_one("#projects", ListView)
+        view.focus()
+        await pilot.pause()
+        view.index = 0
+        await pilot.pause()
+        assert view.children[0].has_class("-highlight")
+
+        await pilot.press("r")
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if view.children and view.children[0].has_class("-highlight"):
+                break
+        assert view.index == 0
+        assert view.children[0].has_class("-highlight")
+
+
 async def test_opening_a_project_fills_the_sources_screen():
     app = ThinkShelf(client=FakeClient(), autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
@@ -424,6 +444,26 @@ async def test_empty_project_is_not_polled_repeatedly():
 
         assert calls == 1
         assert client.source_list_calls == calls
+
+
+async def test_source_status_colors_survive_the_cursor():
+    app = ThinkShelf(client=FakeClient(), autostart=False)
+    async with app.run_test(size=(120, 32)) as pilot:
+        screen = await open_project(app, pilot)
+        table = screen.query_one("#sources-table", DataTable)
+        table.focus()
+        await pilot.pause()
+        assert table.cursor_row == 0
+        styles = [str(segment.style) for segment in table.render_line(1)]
+        assert any("green" in style for style in styles)  # indexed stays green
+        # The cursor row is still highlighted: its background differs from row 2's.
+        cursor_bg = {style.split(" on ")[-1] for style in styles if " on " in style}
+        plain_bg = {
+            str(segment.style).split(" on ")[-1]
+            for segment in table.render_line(3)
+            if " on " in str(segment.style)
+        }
+        assert cursor_bg and plain_bg and cursor_bg != plain_bg
 
 
 async def test_search_prompt_pushes_a_results_screen():
@@ -592,12 +632,23 @@ async def test_help_is_built_from_the_screen_hints():
         await pilot.pause()
 
         assert isinstance(app.screen, HelpScreen)
-        text = str(app.screen.query_one("#keys", Static).content)
-        assert "a add" in text
-        assert "ctrl+s save" in text
-        assert "enter read" in text
-        assert "c chat" in text
-        assert "g related" in text
+        text = "\n".join(
+            str(section.render()) for section in app.screen.query(".help-section")
+        )
+        # Every screen section gets a heading and aligned key/action rows.
+        for heading in ("Projects", "Project", "Results", "Chat", "Settings", "Search"):
+            assert heading in text
+        for key, action in (
+            ("a", "add"),
+            ("ctrl+s", "save"),
+            ("enter", "read"),
+            ("c", "chat"),
+            ("g", "related"),
+        ):
+            assert any(
+                line.startswith(f"{key:<{len(key) + 2}}") and action in line
+                for line in text.splitlines()
+            )
 
 
 async def test_toasts_are_compact():
@@ -807,7 +858,7 @@ async def test_project_chat_uses_history_and_opens_citations():
         assert user_bubble.has_class("chat-bubble")
         assert assistant_bubble.has_class("chat-bubble")
         assert user_bubble.styles.background == Color.parse("#141414")
-        assert user_bubble.styles.border_left[0] == "thick"
+        assert user_bubble.styles.border_left[0] == "wide"
         assert assistant_bubble.styles.background.a == 0
         assert assistant_bubble.styles.border_left[0] == ""
         body = message_rows[1].query_one(".chat-content", Static).content

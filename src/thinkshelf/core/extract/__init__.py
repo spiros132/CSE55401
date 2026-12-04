@@ -10,7 +10,7 @@ from thinkshelf.core.extract.pptx import extract_pptx
 from thinkshelf.core.extract.text import extract_text
 from thinkshelf.core.models import Section
 
-EXTRACTOR_VERSION = "4"
+EXTRACTOR_VERSION = "5"
 
 SUPPORTED_SUFFIXES = frozenset({".docx", ".md", ".markdown", ".pdf", ".pptx", ".txt"})
 

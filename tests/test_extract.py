@@ -4,6 +4,7 @@ import pymupdf
 import pytest
 from docx import Document
 from pptx import Presentation
+from pptx.util import Inches
 
 from thinkshelf.core.extract import extract
 from thinkshelf.core.extract.pdf import extract_pdf
@@ -62,6 +63,23 @@ def test_headings_stay_on_their_page_as_markdown(tmp_path):
     assert sections[0].title == "3 Method"
     assert "# 3 Method" in sections[0].text
     assert "BM25" in sections[0].text
+
+
+def test_pdf_title_prefers_a_heading_over_a_running_header(tmp_path):
+    path = tmp_path / "header.pdf"
+    document = pymupdf.open()
+    page = document.new_page()
+    # A running header stays on the first page (suppression needs repetition),
+    # so the title must come from the heading further down, not the first line.
+    page.insert_text((72, 50), "Proceedings of the ML Conference 2026", fontsize=8)
+    page.insert_text((72, 100), "3 Method", fontsize=18)
+    page.insert_text((72, 150), "We build a graph over concepts.", fontsize=11)
+    document.save(path)
+    document.close()
+
+    sections = extract_pdf(path)
+
+    assert sections[0].title == "3 Method"
 
 
 def test_table_is_kept_whole_as_markdown(tmp_path):
@@ -165,6 +183,25 @@ def test_pptx_extracts_slide_text_notes_and_image_only_reference(tmp_path):
     assert "Compare the ablation results." in sections[0].text
     assert sections[1].has_text is False
     assert sections[1].image_path == str(path)
+
+
+def test_pptx_extracts_text_inside_group_shapes(tmp_path):
+    path = tmp_path / "grouped.pptx"
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[5])
+    slide.shapes.title.text = "Diagram"
+    group = slide.shapes.add_group_shape()
+    first = group.shapes.add_textbox(Inches(1), Inches(2), Inches(3), Inches(1))
+    first.text_frame.text = "Query tokens select top-k keys"
+    second = group.shapes.add_textbox(Inches(1), Inches(4), Inches(3), Inches(1))
+    second.text_frame.text = "Kernel fuses softmax with matmul"
+    presentation.save(path)
+
+    sections = extract(path)
+
+    assert sections[0].title == "Diagram"
+    assert "Query tokens select top-k keys" in sections[0].text
+    assert "Kernel fuses softmax with matmul" in sections[0].text
 
 
 def test_unsupported_suffix_is_rejected(tmp_path):

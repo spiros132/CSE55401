@@ -6,11 +6,21 @@ import zipfile
 from pathlib import Path
 
 from pptx import Presentation
+from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.exc import PackageNotFoundError
 
 from thinkshelf.core.models import Section
 
 TITLE_MAX = 120
+
+
+def _walk(shapes):
+    """Flatten a shape tree: text hidden inside group shapes still counts."""
+    for shape in shapes:
+        if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+            yield from _walk(shape.shapes)
+        else:
+            yield shape
 
 
 def extract_pptx(path: Path) -> list[Section]:
@@ -26,7 +36,7 @@ def extract_pptx(path: Path) -> list[Section]:
         title_shape = slide.shapes.title
         explicit_title = title_shape.text.strip() if title_shape is not None else ""
         blocks: list[str] = []
-        for shape in slide.shapes:
+        for shape in _walk(slide.shapes):
             if title_shape is not None and shape.shape_id == title_shape.shape_id:
                 continue
             if shape.has_table:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import ClassVar, override
 
@@ -45,23 +46,22 @@ class ProjectsScreen(BaseScreen):
         self.reload()
         self.refresh_chrome()
 
-    @work(thread=True, exclusive=True)
-    def reload(self) -> None:
+    @work(exclusive=True)
+    async def reload(self) -> None:
         try:
-            projects = self.app.client.list_projects()
+            projects = await asyncio.to_thread(self.app.client.list_projects)
         except DaemonError as exc:
-            self.app.call_from_thread(self.app.notify, str(exc), severity="error")
+            self.app.notify(str(exc), severity="error")
             return
-        self.app.call_from_thread(self._show, projects)
-
-    def _show(self, projects: list[ProjectOut]) -> None:
         self.projects = projects
         view = self.query_one("#projects", ListView)
-        index = view.index
-        view.clear()
-        view.extend(ListItem(Label(project["name"])) for project in projects)
+        index = view.index or 0
+        # extend() mounts children asynchronously; restoring the index before the
+        # mount completes clamps it to None and the first row loses its highlight.
+        await view.clear()
+        await view.extend(ListItem(Label(project["name"])) for project in projects)
         if projects:
-            view.index = min(index or 0, len(projects) - 1)
+            view.index = min(index, len(projects) - 1)
         self.refresh_chrome()
 
     def selected(self) -> ProjectOut | None:

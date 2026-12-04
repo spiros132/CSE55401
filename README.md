@@ -50,7 +50,7 @@ Chat searches the active project only. Ingestion needs no model: sections are th
 - [x] I don't believe there's a reason for it to be a small and a large model. It might be better to only have one model and then name them specifically for the job they are going to be doing. For example, a model for chat, a model for summaries, etc etc. (Right now the only way where we use an LLM is at the chat, so there's no reason to have multiple names)
 - [x] Refactor the chat backend a bit. Right now if the user asks a "hello", rather than the chat answering back "hello, what can I help you with?" it responds with a "The project material does not provide enough evidence to answer". It's good that the bot doesn't answer questions it doesn't know, but that one wasn't a question, but rather a greeting.
 - [ ] It would be great if we could implement some type of relationship extraction. For example there is something called Multi-Class Relationship Extraction that we could use for both the search and the chat. Or we could use a Rule-Based Relationship Extraction and save it in the database where the search / bot can use it.
-- [ ] The pdf extractor works well, go through the other extractors and check if they also do the same good work.
+- [x] The pdf extractor works well, go through the other extractors and check if they also do the same good work.
 - [ ] Would it be possible to incorporate some type of vision model to describe an image? That way if a slide / paper has an image, the vision model can describe it rather than having an empty space there.
 - [ ]
 
@@ -66,7 +66,7 @@ Chat searches the active project only. Ingestion needs no model: sections are th
 - [x] Change the settings so that it is a modal screen instead of a regular one. It should be like the file dialog where it stays in the middle and it is a bit smaller than the other screens.
 - [x] Each notification should be the same width, independently of how much width the content has. Worst case the height of the notification gets increased.
 - [x] If we search again after we have already searched, the application crashes.
-- [ ] In the chat, the user boxes should rather have a left border with that color. Right now the left line is the width of a character, it would be better if it was a bit thinner and more modern, and it was only a border width.
-- [ ] If you press r and refresh in the projects screen, the cursor removes itself from the first project and doesn't go back. This makes it very ambigious if the first project is still selected or not. (This does not happen in the sources screen)
-- [ ] In the sources screen, it would be nice to see the colors underneath the cursor.
-- [ ] It is very difficult to understand anything from the help screen. It would be nice to organise it a bit.
+- [x] In the chat, the user boxes should rather have a left border with that color. Right now the left line is the width of a character, it would be better if it was a bit thinner and more modern, and it was only a border width.
+- [x] If you press r and refresh in the projects screen, the cursor removes itself from the first project and doesn't go back. This makes it very ambigious if the first project is still selected or not. (This does not happen in the sources screen)
+- [x] In the sources screen, it would be nice to see the colors underneath the cursor.
+- [x] It is very difficult to understand anything from the help screen. It would be nice to organise it a bit.

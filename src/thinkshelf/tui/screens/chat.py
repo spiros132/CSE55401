@@ -320,7 +320,7 @@ class ChatScreen(BaseScreen):
     .chat-row { height: auto; width: 1fr; margin-bottom: 1; }
     .chat-spacer { height: 1; width: 1fr; }
     .chat-bubble { height: auto; width: 82%; padding: 1 1; }
-    .user-bubble { background: #141414; border-left: thick #fab283; }
+    .user-bubble { background: #141414; border-left: wide #fab283; }
     .assistant-bubble { background: transparent; }
     .chat-speaker { height: 1; color: $text-muted; text-style: bold; }
     .chat-content { height: auto; width: 1fr; }
