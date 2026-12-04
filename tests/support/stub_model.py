@@ -31,6 +31,8 @@ class StubModel:
     def __init__(self) -> None:
         self.bad_chat_citation = False
         self.bad_marker = False
+        self.smalltalk = False
+        self.bad_smalltalk = False
         self.chat_calls = 0
         self.embed_calls = 0
         self.last_chat: dict[str, Any] | None = None
@@ -48,20 +50,38 @@ class StubModel:
                 return {"choices": [{"message": {"content": "not json at all"}}]}
             prompt = body["messages"][-1]["content"]
             self.last_chat = json.loads(prompt)
-            citations = (
-                [999_999]
-                if self.bad_chat_citation
-                else [record["record_id"] for record in self.last_chat["evidence"][:1]]
-            )
-            content = {
-                "answer": (
-                    "The evidence supports this conclusion [1] and [3]."
-                    if self.bad_marker
-                    else "The evidence supports this conclusion [1]."
-                ),
-                "citations": citations,
-                "insufficient": False,
-            }
+            if self.smalltalk or self.bad_smalltalk:
+                content = {
+                    "mode": "smalltalk",
+                    "answer": "Hi there! Ask me about the project material.",
+                    "citations": (
+                        [record["record_id"] for record in self.last_chat["evidence"][:1]]
+                        if self.bad_smalltalk
+                        else []
+                    ),
+                    "insufficient": False,
+                }
+            elif not self.last_chat["evidence"]:
+                content = {
+                    "answer": "The project has no indexed material to cite.",
+                    "citations": [],
+                    "insufficient": True,
+                }
+            else:
+                citations = (
+                    [999_999]
+                    if self.bad_chat_citation
+                    else [record["record_id"] for record in self.last_chat["evidence"][:1]]
+                )
+                content = {
+                    "answer": (
+                        "The evidence supports this conclusion [1] and [3]."
+                        if self.bad_marker
+                        else "The evidence supports this conclusion [1]."
+                    ),
+                    "citations": citations,
+                    "insufficient": False,
+                }
             return {"choices": [{"message": {"content": json.dumps(content)}}]}
 
         @app.post("/v1/embeddings")

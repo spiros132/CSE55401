@@ -487,7 +487,19 @@ def test_chat_uses_project_evidence_and_saves_cited_history(client, tmp_path):
     assert model.chat_calls == 1  # ingest makes no model calls; only the answer does
 
 
-def test_chat_reports_insufficient_evidence_without_calling_the_answer_model(client):
+def test_chat_greeting_without_a_chat_model_reports_what_to_configure(client):
+    client, model = client
+    replace_role(client, "chat", None)
+    project = client.post("/projects", json={"name": "No model greeting"}).json()
+
+    response = client.post(f"/projects/{project['id']}/chat", json={"question": "Hi!"})
+
+    assert response.status_code == 503
+    assert "configure a chat model" in response.json()["detail"]
+    assert client.get(f"/projects/{project['id']}/chat").json()["messages"] == []
+
+
+def test_chat_reports_insufficient_evidence_on_an_empty_project(client):
     client, model = client
     project = client.post("/projects", json={"name": "Empty chat"}).json()
 
@@ -498,10 +510,52 @@ def test_chat_reports_insufficient_evidence_without_calling_the_answer_model(cli
     assert response.status_code == 200
     message = response.json()
     assert "enough evidence" in message["content"]
-    assert message["model"] is None
+    assert message["model"] == "stub-small"
     assert message["citations"] == []
-    assert model.chat_calls == 0
+    assert model.chat_calls == 1
     assert len(client.get(f"/projects/{project['id']}/chat").json()["messages"]) == 2
+
+
+def test_chat_answers_smalltalk_without_citations(client, tmp_path):
+    client, model = client
+    model.smalltalk = True
+    project = client.post("/projects", json={"name": "Smalltalk"}).json()
+    client.post(
+        f"/projects/{project['id']}/sources",
+        json={"paths": [make_pdf(tmp_path / "talk.pdf", ["Attention reduces memory."])]},
+    )
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+
+    response = client.post(
+        f"/projects/{project['id']}/chat", json={"question": "What's up?"}
+    )
+
+    assert response.status_code == 200
+    message = response.json()
+    assert message["content"] == "Hi there! Ask me about the project material."
+    assert message["model"] == "stub-small"
+    assert message["citations"] == []
+    history = client.get(f"/projects/{project['id']}/chat").json()["messages"]
+    assert [entry["role"] for entry in history] == ["user", "assistant"]
+
+
+def test_chat_rejects_smalltalk_that_cites_evidence(client, tmp_path):
+    client, model = client
+    model.bad_smalltalk = True
+    project = client.post("/projects", json={"name": "Bad smalltalk"}).json()
+    client.post(
+        f"/projects/{project['id']}/sources",
+        json={"paths": [make_pdf(tmp_path / "talk.pdf", ["Attention reduces memory."])]},
+    )
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+
+    response = client.post(
+        f"/projects/{project['id']}/chat", json={"question": "Who are you?"}
+    )
+
+    assert response.status_code == 502
+    assert "smalltalk" in response.json()["detail"]
+    assert client.get(f"/projects/{project['id']}/chat").json()["messages"] == []
 
 
 def test_chat_without_a_chat_model_reports_what_to_configure(client, tmp_path):

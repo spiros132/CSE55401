@@ -422,41 +422,35 @@ def create_app() -> FastAPI:
             raise HTTPException(409, "chat request cancelled")
 
         citations: list[ChatCitation] = []
-        model_name: str | None = None
-        if evidence:
-            role = settings.chat
-            if role is None:
-                raise HTTPException(503, "configure a chat model to use project chat")
-            try:
-                config.check_endpoint(role.base_url)
-            except ValueError as exc:
-                raise HTTPException(403, str(exc)) from exc
-            model = ModelClient(role)
-            try:
-                answer_text, cited_ids = chat.answer(
-                    model, question, evidence, previous, graph
-                )
-            except LLMError as exc:
-                raise HTTPException(502, str(exc)) from exc
-            finally:
-                model.close()
-            model_name = role.model
-            by_id = {record["record_id"]: record for record in evidence}
-            for record_id in cited_ids:
-                record = by_id[record_id]
-                citations.append(
-                    {
-                        "record_id": record["record_id"],
-                        "source_name": record["source_name"],
-                        "source_type": record["source_type"],
-                        "path": record["path"],
-                        "page_no": record["page_no"],
-                        "title": record["title"],
-                    }
-                )
-        else:
-            answer_text = (
-                "I couldn't find enough evidence in this project's materials to answer."
+        role = settings.chat
+        if role is None:
+            raise HTTPException(503, "configure a chat model to use project chat")
+        try:
+            config.check_endpoint(role.base_url)
+        except ValueError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        model = ModelClient(role)
+        try:
+            answer_text, cited_ids = chat.answer(
+                model, question, evidence, previous, graph
+            )
+        except LLMError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        finally:
+            model.close()
+        model_name = role.model
+        by_id = {record["record_id"]: record for record in evidence}
+        for record_id in cited_ids:
+            record = by_id[record_id]
+            citations.append(
+                {
+                    "record_id": record["record_id"],
+                    "source_name": record["source_name"],
+                    "source_type": record["source_type"],
+                    "path": record["path"],
+                    "page_no": record["page_no"],
+                    "title": record["title"],
+                }
             )
 
         if chat_cancelled(body.request_id):
