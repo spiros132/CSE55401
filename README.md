@@ -13,27 +13,29 @@ ThinkShelf is a local, project-based workspace for searching and discussing acad
 
 ## Install
 
-Requires Python 3.13 or newer and [uv](https://docs.astral.sh/uv/).
+Requires macOS or Linux, Python 3.13 or newer, and [uv](https://docs.astral.sh/uv/).
 
 ```sh
 uv sync
 ```
 
-Start a local OpenAI-compatible model provider (such as Ollama or LM Studio), then run:
+The first `uv sync` also downloads the small spaCy model used for the related-material graph (~200 MB).
+
+ThinkShelf works without any model provider: adding sources, search, and the related-material graph run as local code. Configure a provider (press `s`) for chat, vector search, and image descriptions. Start a local OpenAI-compatible provider (such as Ollama or LM Studio), then run:
 
 ```sh
 uv run thinkshelf
 ```
 
-ThinkShelf starts its local daemon automatically. Project files, extracted text, indexes, and chat history stay in `~/.local/share/thinkshelf` by default. Set `THINKSHELF_DATA_DIR` to use another local directory.
+ThinkShelf starts its local daemon automatically. Project files, extracted text, indexes, and chat history stay in the per-user ThinkShelf data directory (`~/.local/share/thinkshelf` on Linux, `~/Library/Application Support/thinkshelf` on macOS). Set `THINKSHELF_DATA_DIR` to use another local directory.
 
 ## Use
 
 1. Press `n` to create a project, then `Enter` to open it.
 2. Press `a` to add a file or folder. Choose its source type; copying into the project is optional.
 
-A ready-made example ships with the repository: add `samples/sample-paper.pdf` to a project and try *"What retrieval methods does ThinkShelf combine?"* or *"How are related records explained?"*. With a vision model configured, press `R` on the source to describe its Figure 1. Regenerate the sample with `uv run python samples/generate_sample.py`.
-3. Press `/` to search the current project. Search results wrap to the available terminal width.
+   A ready-made example ships with the repository: add `samples/sample-paper.pdf` to a project and try *"What retrieval methods does ThinkShelf combine?"* or *"How are related records explained?"*. With a vision model configured, press `R` on the source to describe its Figure 1. Regenerate the sample with `uv run python samples/generate_sample.py`.
+3. Press `/` to search the current project (or `?` anywhere for help). Search results wrap to the available terminal width.
 4. Press `Enter` on a result to read its extracted section. Press `o` in the reader to open the original file, or `g` on a result to see related material.
 5. Press `c` to chat about the current project. A thinking indicator shows the request is running; `Esc` cancels it and restores the question for editing. Numbered markers such as `[1]` appear inline next to the claim they support, and the matching citations sit under that answer; select one and press `Enter` to read it.
 6. Press `s` to configure the embedding, chat, and vision model roles.
@@ -46,5 +48,4 @@ Chat searches the active project only. Ingestion needs no LLM for the text: sect
 - [ ] Create an AI that can organise each section a bit more. Maybe remove character / empty space that isn't needed or organise where each text should go.
 - [ ] Add the ability to use remote LLM instead of only local ones.
 - [ ] Add the capability of 'skills'. Basically auto-run model prompts that give an output to the user. Examples could include summaries or anything similar that the AI can do.
-- [ ] 
 
