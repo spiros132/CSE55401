@@ -10,14 +10,14 @@ from textual.widgets import Checkbox, DataTable, Input, Label, ListView, Select,
 from thinkshelf.tui.app import ThinkShelf
 from thinkshelf.tui.client import DaemonError
 from thinkshelf.tui.screens.chat import ChatScreen, answer_text
-from thinkshelf.tui.screens.dialogs import ConfirmScreen
-from thinkshelf.tui.screens.file_dialog import AddSourceRequest, AddSourceScreen, SourceTree
-from thinkshelf.tui.screens.help import HelpScreen
+from thinkshelf.tui.screens.modals.dialogs import ConfirmScreen
+from thinkshelf.tui.screens.modals.file_dialog import AddSourceRequest, AddSourceScreen, SourceTree
+from thinkshelf.tui.screens.modals.help import HelpScreen
+from thinkshelf.tui.screens.modals.reader import ReaderScreen
+from thinkshelf.tui.screens.modals.settings import MANUAL, SettingsScreen
 from thinkshelf.tui.screens.project import ProjectScreen
 from thinkshelf.tui.screens.projects import ProjectsScreen
-from thinkshelf.tui.screens.reader import ReaderScreen
 from thinkshelf.tui.screens.results import ResultsScreen
-from thinkshelf.tui.screens.settings import MANUAL, SettingsScreen
 from thinkshelf.tui.widgets.status import status_line, summary
 from thinkshelf.wire import (
     AddSourcesOut,

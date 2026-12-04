@@ -16,8 +16,8 @@ from textual.widgets import DataTable, Input, Static
 from thinkshelf.tui.client import DaemonError
 from thinkshelf.tui.screens.base import BaseScreen
 from thinkshelf.tui.screens.chat import ChatScreen
-from thinkshelf.tui.screens.dialogs import ConfirmScreen
-from thinkshelf.tui.screens.file_dialog import AddSourceRequest, AddSourceScreen
+from thinkshelf.tui.screens.modals.dialogs import ConfirmScreen
+from thinkshelf.tui.screens.modals.file_dialog import AddSourceRequest, AddSourceScreen
 from thinkshelf.tui.screens.results import ResultsScreen
 from thinkshelf.wire import ProjectOut, SearchHit, SourceOut, Status
 

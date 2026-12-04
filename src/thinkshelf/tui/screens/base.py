@@ -117,18 +117,18 @@ class BaseScreen(Screen[None]):
         self.app.notify(f"theme: {themes[index]}")
 
     def action_settings(self) -> None:
-        from thinkshelf.tui.screens.settings import SettingsScreen
+        from thinkshelf.tui.screens.modals.settings import SettingsScreen
 
         self.app.push_screen(SettingsScreen())
 
     def action_help(self) -> None:
         # Local imports: every screen imports this base, so top-level imports cycle.
         from thinkshelf.tui.screens.chat import ChatScreen
-        from thinkshelf.tui.screens.help import HelpScreen
+        from thinkshelf.tui.screens.modals.help import HelpScreen
+        from thinkshelf.tui.screens.modals.settings import SettingsScreen
         from thinkshelf.tui.screens.project import ProjectScreen
         from thinkshelf.tui.screens.projects import ProjectsScreen
         from thinkshelf.tui.screens.results import ResultsScreen
-        from thinkshelf.tui.screens.settings import SettingsScreen
 
         self.app.push_screen(
             HelpScreen(

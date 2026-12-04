@@ -11,7 +11,7 @@ from textual.widgets import Label, ListItem, ListView
 
 from thinkshelf.tui.client import DaemonError
 from thinkshelf.tui.screens.base import BaseScreen
-from thinkshelf.tui.screens.dialogs import PromptScreen
+from thinkshelf.tui.screens.modals.dialogs import PromptScreen
 from thinkshelf.tui.screens.project import ProjectScreen
 from thinkshelf.wire import ProjectOut
 

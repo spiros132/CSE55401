@@ -19,7 +19,7 @@ from textual.widgets import Input, ListItem, ListView, Static
 
 from thinkshelf.tui.client import DaemonError
 from thinkshelf.tui.screens.base import BaseScreen
-from thinkshelf.tui.screens.reader import ReaderScreen
+from thinkshelf.tui.screens.modals.reader import ReaderScreen
 from thinkshelf.wire import ChatCitation, ChatMessageOut, ProjectOut, RecordDetail
 
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"

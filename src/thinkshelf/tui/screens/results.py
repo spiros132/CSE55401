@@ -12,7 +12,7 @@ from textual.widgets import ListItem, ListView, Static
 
 from thinkshelf.tui.client import DaemonError
 from thinkshelf.tui.screens.base import BaseScreen
-from thinkshelf.tui.screens.reader import ReaderScreen
+from thinkshelf.tui.screens.modals.reader import ReaderScreen
 from thinkshelf.wire import ProjectOut, RecordDetail, SearchHit
 
 

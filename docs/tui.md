@@ -9,8 +9,8 @@ goes through the daemon over the local socket (`tests/test_boundaries.py` enforc
 |---|---|---|
 | App | `app.py` | lifecycle, daemon connection, health, boot → projects screen |
 | Workspace screens | `screens/projects.py`, `screens/project.py`, `screens/results.py`, `screens/chat.py` | one stage each: rows, keys, hints, CSS, daemon calls |
-| Modals | `screens/settings.py`, `screens/reader.py`, `screens/dialogs.py`, `screens/file_dialog.py`, `screens/help.py` | model settings and short-lived dialogs |
-| Screen base | `screens/base.py` | shared chrome (topbar crumb + scope, hints line), app-wide keys (`q`, `t`, `?`), the help overlay |
+| Modals | `screens/modals/` — `settings.py`, `reader.py`, `dialogs.py`, `file_dialog.py`, `help.py` | model settings and short-lived popups, all centered by `BaseModal` |
+| Screen base | `screens/base.py` | shared chrome (topbar crumb + scope, hints line), `BaseScreen` and `BaseModal`, app-wide keys (`q`, `t`, `?`), the help overlay |
 | Transport | `client.py` | sync HTTP calls, daemon start |
 | Payloads | `wire.py` | the shapes shared with the daemon |
 
@@ -72,8 +72,9 @@ answer posts a cancel flag first, so the daemon drops that turn instead of savin
   the screen that leads to it; `escape` pops back.
 - **New action:** put it in that screen's `BINDINGS`, not in the base. Add the key to
   `HINTS`; help updates itself.
-- **New modal:** `ModalScreen[T]` with a typed dismiss value, pushed with a callback that
-  applies the result — `dialogs.py` and `file_dialog.py` are the templates.
+- **New modal:** subclass `BaseModal[ResultT]` in `screens/modals/`, compose through
+  `self.dialog(...)`, size the box with the subclass CSS, and push it with a typed
+  dismiss callback — `dialogs.py` and `file_dialog.py` are the templates.
 
 ## Tests
 
