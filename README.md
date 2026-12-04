@@ -60,6 +60,6 @@ Chat searches the active project only. Without an embedding model, search and ch
 - [ ] Change it so that the project screen is seperate from all the projects screen.
 - [ ] Change the underlying code so that each pane is a screen itself and not just a widget.
 - [ ] Change the settings so that it is a modal screen instead of a regular one. It should be like the file dialog where it stays in the middle and it is a bit smaller than the other screens.
-- [ ] Each notification should be the same width, independently of how much width the content has. Worst case the height of the notification gets increased.
-- [ ] If we search again after we have already searched, the application crashes.
+- [x] Each notification should be the same width, independently of how much width the content has. Worst case the height of the notification gets increased.
+- [x] If we search again after we have already searched, the application crashes.
 - [ ] 
