@@ -1,4 +1,4 @@
-"""A local OpenAI-compatible stub, so the pipeline is tested over real HTTP."""
+"""A local OpenAI-compatible stub, so the chat path is tested over real HTTP."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ import uvicorn
 from fastapi import FastAPI
 
 DIM = 32
-SECTION = re.compile(r"\[ordinal=(\d+)\] \(([^)]*)\)\n(.+?)(?=\n\n\[ordinal=|\Z)", re.DOTALL)
 
 
 def _vector(text: str) -> list[float]:
@@ -26,52 +25,13 @@ def _vector(text: str) -> list[float]:
     return [value / norm for value in buckets]
 
 
-def _records_from(prompt: str) -> dict[str, Any]:
-    records = []
-    for ordinal, location, body in SECTION.findall(prompt):
-        summary = " ".join(body.split())[:120]
-        records.append({"ordinal": int(ordinal), "summary": summary})
-    return {"records": records}
-
-
-def _graph_from() -> dict[str, Any]:
-    """One shared pair, so every stub record links to the others in a small project."""
-    return {
-        "entities": [
-            {
-                "entity_name": "Stub Entity",
-                "entity_type": "Concept",
-                "entity_description": "A shared stub entity.",
-            },
-            {
-                "entity_name": "Stub Topic",
-                "entity_type": "Concept",
-                "entity_description": "A second stub entity.",
-            },
-        ],
-        "relationships": [
-            {
-                "source_entity": "Stub Entity",
-                "target_entity": "Stub Topic",
-                "relation": "relates to",
-                "relationship_description": "The stub links them.",
-            }
-        ],
-    }
-
-
 class StubModel:
     """Holds the small state the tests need to steer the stub."""
 
     def __init__(self) -> None:
-        self.fail_next_chat = False
-        self.reject_json = False
-        self.bad_graph = False
         self.bad_chat_citation = False
         self.bad_marker = False
-        self.null_content = False
         self.chat_calls = 0
-        self.graph_calls = 0
         self.embed_calls = 0
         self.last_chat: dict[str, Any] | None = None
         self.base_url = ""
@@ -82,36 +42,24 @@ class StubModel:
         @app.post("/v1/chat/completions")
         def chat(body: dict[str, Any]) -> dict[str, Any]:
             self.chat_calls += 1
-            prompt = body["messages"][-1]["content"]
             system = body["messages"][0]["content"]
-            if self.null_content:
-                return {"choices": [{"message": {"content": None}}]}
-            if "current research project" in system:
-                self.last_chat = json.loads(prompt)
-                citations = [999_999] if self.bad_chat_citation else [
-                    record["record_id"] for record in self.last_chat["evidence"][:1]
-                ]
-                content = {
-                    "answer": (
-                        "The evidence supports this conclusion [1] and [3]."
-                        if self.bad_marker
-                        else "The evidence supports this conclusion [1]."
-                    ),
-                    "citations": citations,
-                    "insufficient": False,
-                }
-                return {"choices": [{"message": {"content": json.dumps(content)}}]}
-            if "entity-relation triplets" in system:
-                self.graph_calls += 1
-                if self.bad_graph:
-                    return {"choices": [{"message": {"content": "not json at all"}}]}
-                return {"choices": [{"message": {"content": json.dumps(_graph_from())}}]}
-            if self.fail_next_chat:
-                self.fail_next_chat = False
+            if "current research project" not in system:
+                # Ingest is model-free now; only the answer prompt should ever arrive.
                 return {"choices": [{"message": {"content": "not json at all"}}]}
-            if self.reject_json:
-                return {"choices": [{"message": {"content": "{broken"}}]}
-            content = _records_from(prompt)
+            prompt = body["messages"][-1]["content"]
+            self.last_chat = json.loads(prompt)
+            citations = [999_999] if self.bad_chat_citation else [
+                record["record_id"] for record in self.last_chat["evidence"][:1]
+            ]
+            content = {
+                "answer": (
+                    "The evidence supports this conclusion [1] and [3]."
+                    if self.bad_marker
+                    else "The evidence supports this conclusion [1]."
+                ),
+                "citations": citations,
+                "insufficient": False,
+            }
             return {"choices": [{"message": {"content": json.dumps(content)}}]}
 
         @app.post("/v1/embeddings")

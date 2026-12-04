@@ -34,9 +34,9 @@ ThinkShelf starts its local daemon automatically. Project files, extracted text,
 3. Press `/` to search the current project. Search results wrap to the available terminal width.
 4. Press `Enter` on a result to read its extracted section. Press `o` in the reader to open the original file, or `g` on a result to see related material.
 5. Press `c` to chat about the current project. A thinking indicator shows the request is running; `Esc` cancels it and restores the question for editing. Numbered markers such as `[1]` appear inline next to the claim they support, and the matching citations sit under that answer; select one and press `Enter` to read it.
-6. Press `s` to configure the embedding, small, and large model roles.
+6. Press `s` to configure the embedding and chat model roles.
 
-Chat searches the active project only. Without an embedding model, search and chat use lexical retrieval and the available entity graph. The small model extracts entities and relationships during indexing; if extraction fails, the source is still indexed and chat falls back to plain evidence. Sources indexed before this graph existed need a retry (`R`) to build it. Image-only slides and scanned PDFs may not have extractable text; ThinkShelf does not currently run OCR or render page images in the reader.
+Chat searches the active project only. Ingestion needs no model: sections are the extracted text (PDFs via `pymupdf4llm`, as markdown), records are built straight from them, and the related-material graph links records that share headings or capitalized terms. Without an embedding model, search and chat use lexical retrieval and the graph. Sources indexed before this extractor existed need a retry (`R`) to rebuild their records. Image-only slides and scanned PDFs may not have extractable text; ThinkShelf does not currently run OCR or render page images in the reader.
 
 ## Roadmap
 
@@ -44,10 +44,10 @@ Chat searches the active project only. Without an embedding model, search and ch
 
 ### Core
 
-- [ ] No need to have an extra step where an LLM summarizes the chunks of text. I believe it's better to have the chunks of text like how they are and maybe fix them up a bit. Make them into markdown for example. This way it will take much less time to add any new source.
-- [ ] Use the `pymupdf4llm` instead of the regular library to split the text into chunks.
+- [x] No need to have an extra step where an LLM summarizes the chunks of text. I believe it's better to have the chunks of text like how they are and maybe fix them up a bit. Make them into markdown for example. This way it will take much less time to add any new source.
+- [x] Use the `pymupdf4llm` instead of the regular library to split the text into chunks.
 - [x] When adding multiple sources at the same time, or when refreshing them at the same time, the embedding model might lag and not complete some of them.
-- [ ] I don't believe there's a reason for it to be a small and a large model. It might be better to only have one model and then name them specifically for the job they are going to be doing. For example, a model for chat, a model for summaries, etc etc. (Right now the only way where we use an LLM is at the chat, so there's no reason to have multiple names)
+- [x] I don't believe there's a reason for it to be a small and a large model. It might be better to only have one model and then name them specifically for the job they are going to be doing. For example, a model for chat, a model for summaries, etc etc. (Right now the only way where we use an LLM is at the chat, so there's no reason to have multiple names)
 - [ ] 
 
 ### Daemon

@@ -22,8 +22,7 @@ PROVIDERS = (
 # Which discovered model type may fill a role. Vision is an extra flag on llm.
 ROLE_TYPES: dict[Role, tuple[ModelType, ...]] = {
     "embedding": ("embedding",),
-    "small": ("llm",),
-    "large": ("llm",),
+    "chat": ("llm",),
 }
 
 

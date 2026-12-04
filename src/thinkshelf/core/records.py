@@ -1,39 +1,21 @@
-"""Sections -> LLM-ready records, with schema validation and one repair retry (FR-6, FR-20, FR-22)."""
+"""Sections -> records: faithful text plus a plain-code summary (FR-6, FR-25).
+
+No model is involved: the section text is kept as extracted and the summary is a
+shortened copy, so adding a source needs no LLM and nothing to validate (FR-22
+applies only to model output).
+"""
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from dataclasses import dataclass
-from typing import Any
-
-from pydantic import BaseModel, Field, ValidationError
 
 from thinkshelf.core.db import transaction
-from thinkshelf.core.llm import LLMError, ModelClient
 
-PROMPT_VERSION = "2"
-BATCH_SIZE = 8
-MAX_SECTION_CHARS = 8000
+SUMMARY_CHARS = 240
 
-SYSTEM_PROMPT = """\
-You summarise sections of academic material so they can be found later by search.
-Reply with JSON only, no prose, in exactly this shape:
-{"records": [{"ordinal": <int>, "summary": <string>}]}
-
-Rules:
-- One record per section, using the ordinal given for that section.
-- summary: at most two sentences, faithful to the section, no speculation or advice.
-- Never invent content that is not in the section.
-"""
-
-
-class RecordDraft(BaseModel):
-    ordinal: int
-    summary: str = Field(max_length=800)
-
-
-class RecordBatch(BaseModel):
-    records: list[RecordDraft]
+_WHITESPACE = re.compile(r"\s+")
 
 
 @dataclass(slots=True)
@@ -63,88 +45,24 @@ def load_sections(conn: sqlite3.Connection, source_id: str) -> list[SectionText]
     ]
 
 
-def _render(sections: list[SectionText]) -> str:
-    blocks = []
-    for section in sections:
-        location = f"page {section.page_no}" if section.page_no is not None else "section"
-        body = section.text[:MAX_SECTION_CHARS]
-        blocks.append(f"[ordinal={section.ordinal}] ({location})\n{body}")
-    return "\n\n".join(blocks)
+def summarize(text: str) -> str:
+    """The section's opening, collapsed: what FTS, excerpts and embeddings lean on."""
+    return _WHITESPACE.sub(" ", text).strip()[:SUMMARY_CHARS]
 
 
-def _drafts(payload: dict[str, Any]) -> RecordBatch:
-    return RecordBatch.model_validate(payload)
-
-
-def describe_error(exc: Exception) -> str:
-    if isinstance(exc, ValidationError):
-        problems = "; ".join(
-            f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
-            for error in exc.errors()[:3]
-        )
-        return problems
-    return str(exc)[:300]
-
-
-def transform_batch(client: ModelClient, sections: list[SectionText]) -> dict[int, RecordDraft]:
-    """Ask the small model once, repair once, then give up on this batch."""
-    user = _render(sections)
-    try:
-        return _accept(client.chat_json(SYSTEM_PROMPT, user), sections)
-    except (LLMError, ValidationError) as first:
-        repair = (
-            f"{user}\n\nYour previous reply was rejected: {describe_error(first)}\n"
-            "Reply with corrected JSON only."
-        )
-        try:
-            return _accept(client.chat_json(SYSTEM_PROMPT, repair), sections)
-        except (LLMError, ValidationError) as second:
-            raise LLMError(f"batch rejected twice: {describe_error(second)}") from second
-
-
-def _accept(payload: dict[str, Any], sections: list[SectionText]) -> dict[int, RecordDraft]:
-    batch = _drafts(payload)
-    allowed = {section.ordinal for section in sections}
-    accepted: dict[int, RecordDraft] = {}
-    for draft in batch.records:
-        if draft.ordinal in allowed:
-            accepted.setdefault(draft.ordinal, draft)
-    return accepted
-
-
-def build_records(
-    conn: sqlite3.Connection, client: ModelClient, source_id: str
-) -> tuple[list[dict[str, Any]], list[int]]:
-    """Return records for every summarised section, plus the ordinals that never validated."""
-    sections = load_sections(conn, source_id)
-    records: list[dict[str, Any]] = []
-    rejected: list[int] = []
-
-    for start in range(0, len(sections), BATCH_SIZE):
-        batch = sections[start : start + BATCH_SIZE]
-        try:
-            drafts = transform_batch(client, batch)
-        except LLMError:
-            # Network or schema trouble: keep the rest of the source usable and report it.
-            rejected.extend(section.ordinal for section in batch)
-            continue
-
-        for section in batch:
-            draft = drafts.get(section.ordinal)
-            if draft is None:
-                rejected.append(section.ordinal)
-                continue
-            records.append(
-                {
-                    "section_id": section.section_id,
-                    "ordinal": section.ordinal,
-                    "text": section.text,
-                    "summary": draft.summary.strip(),
-                    "model": client.role.model,
-                    "prompt_version": PROMPT_VERSION,
-                }
-            )
-    return records, rejected
+def build_records(conn: sqlite3.Connection, source_id: str) -> list[dict[str, str | int]]:
+    """One record per text section: the text as extracted, a shortened summary, no model."""
+    return [
+        {
+            "section_id": section.section_id,
+            "ordinal": section.ordinal,
+            "text": section.text,
+            "summary": summarize(section.text),
+            "model": "",
+            "prompt_version": "",
+        }
+        for section in load_sections(conn, source_id)
+    ]
 
 
 def delete_records(conn: sqlite3.Connection, source_id: str) -> None:
@@ -159,7 +77,7 @@ def delete_records(conn: sqlite3.Connection, source_id: str) -> None:
 
 
 def store_records(
-    conn: sqlite3.Connection, source_id: str, records: list[dict[str, Any]]
+    conn: sqlite3.Connection, source_id: str, records: list[dict[str, str | int]]
 ) -> list[int]:
     with transaction(conn):
         for record in records:

@@ -71,7 +71,7 @@ The system shall create one or more structured records for each source section. 
 - File name and source type.
 - Page or slide number, when applicable.
 - Extracted text.
-- A concise LLM-generated summary.
+- A concise summary (plain code over the extracted text; no model is involved).
 - Keywords or concepts.
 - A source location that can be shown to the user.
 
@@ -139,17 +139,20 @@ The system shall generate a concise meeting brief from selected project material
 
 ### FR-19: Use local LLM services
 
-The system shall support a locally hosted, OpenAI-compatible model endpoint. It shall support separate configuration for an embedding model, a fast general-purpose model, and a larger reasoning/coding-capable model.
+The system shall support a locally hosted, OpenAI-compatible model endpoint. It shall support separate configuration for an embedding model and a chat model.
 
 Each role shall be selectable from the models already installed in a provider running on the local machine (LM Studio, Ollama), discovered over the loopback interface. Discovery shall only list models and shall not load, unload, or download one. Manual endpoint and model entry shall remain available for any other OpenAI-compatible server.
 
-### FR-20: Use a small model for routine transformations
+### FR-20: Use a small model for routine transformations (removed)
 
-The system shall allow a small local model to perform inexpensive tasks such as record summarization, keyword extraction, query classification, and first-pass report drafting.
+Removed: routine transformations (record building, keyword/concept extraction) run as plain
+local code with no model, so ingestion never needs an LLM. Model use is limited to chat
+(FR-11) and, if later re-enabled, explicitly user-invoked synthesis tasks.
 
-### FR-21: Escalate complex tasks
+### FR-21: Record model provenance
 
-The system shall allow the user or routing logic to send complex synthesis tasks to a larger local model. The system shall record which model produced an output.
+The system shall record which model produced each generated output. (Escalation to a
+separate larger model was removed with FR-20: one chat model serves all synthesis needs.)
 
 ### FR-22: Validate structured outputs
 
@@ -181,5 +184,5 @@ The MVP shall provide the following screens or views:
 2. **Project library:** add materials, view ingestion status, filter sources, and open original files.
 3. **Ask view:** submit a question, view a cited answer, inspect retrieved sources, and open a source location.
 4. **Thinking report view:** generate and view the project summary, open questions, evidence, and next steps.
-5. **Settings view:** configure local model endpoints and choose the default small and large models.
+5. **Settings view:** configure local model endpoints and choose the embedding and chat models.
 

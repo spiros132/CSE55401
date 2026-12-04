@@ -424,10 +424,10 @@ def create_app() -> FastAPI:
         citations: list[ChatCitation] = []
         model_name: str | None = None
         if evidence:
-            role = settings.large or settings.small
+            role = settings.chat
             if role is None:
                 raise HTTPException(
-                    503, "configure a small or large model to use project chat"
+                    503, "configure a chat model to use project chat"
                 )
             try:
                 config.check_endpoint(role.base_url)

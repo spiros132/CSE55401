@@ -37,19 +37,12 @@ HEALTH: HealthOut = {
     "data_dir": "/tmp/store",
     "models": {
         "embedding": {"configured": False, "reachable": None, "model_available": None},
-        "small": {
+        "chat": {
             "configured": True,
             "reachable": True,
             "model_available": True,
             "base_url": "http://127.0.0.1:11434/v1",
             "model": "qwen2.5:3b",
-        },
-        "large": {
-            "configured": True,
-            "reachable": False,
-            "model_available": None,
-            "base_url": "http://127.0.0.1:1234/v1",
-            "model": "qwen2.5:14b",
         },
     },
     "source_types": ["paper", "slide_deck", "other"],
@@ -118,17 +111,7 @@ PROVIDERS: ProvidersOut = {
                 "loaded": False,
             }
         ],
-        "small": [
-            {
-                "provider": "Ollama",
-                "base_url": "http://127.0.0.1:11434/v1",
-                "model": "qwen2.5:3b",
-                "type": "llm",
-                "vision": False,
-                "loaded": None,
-            }
-        ],
-        "large": [
+        "chat": [
             {
                 "provider": "LM Studio",
                 "base_url": "http://127.0.0.1:1234/v1",
@@ -147,7 +130,6 @@ def test_status_line_shows_each_model_state():
     assert "/tmp/store" in rendered
     assert "embedding not configured" in rendered
     assert "ready · qwen2.5:3b" in rendered
-    assert "unreachable" in rendered
 
 
 def test_status_line_reports_startup_failure():
@@ -159,9 +141,9 @@ def test_status_line_accepts_a_running_older_daemon():
         **HEALTH,
         "models": {
             **HEALTH["models"],
-            "small": {
+            "chat": {
                 key: value
-                for key, value in HEALTH["models"]["small"].items()
+                for key, value in HEALTH["models"]["chat"].items()
                 if key != "model_available"
             },
         },
@@ -171,7 +153,7 @@ def test_status_line_accepts_a_running_older_daemon():
 
 
 def test_summary_marks_model_count():
-    assert summary(HEALTH) == "local · models: 2/3"
+    assert summary(HEALTH) == "local · models: 1/2"
     assert summary(None) == "connecting…"
 
 
@@ -234,12 +216,11 @@ class FakeClient:
         return {
             "roles": {
                 "embedding": None,
-                "small": {
-                    "base_url": "http://127.0.0.1:11434/v1",
-                    "model": "qwen2.5:3b",
+                "chat": {
+                    "base_url": "http://127.0.0.1:1234/v1",
+                    "model": "qwen2.5:14b",
                     "api_key_env": None,
                 },
-                "large": None,
             },
         }
 
@@ -885,17 +866,17 @@ async def test_settings_pane_preselects_the_saved_discovered_model():
         await pilot.press("s")
         for _ in range(60):
             await pilot.pause(0.05)
-            if screen.query_one("#small-model", Input).value:
+            if screen.query_one("#chat-model", Input).value:
                 break
 
-        assert screen.query_one("#small-pick", Select).value == (
-            "http://127.0.0.1:11434/v1",
-            "qwen2.5:3b",
+        assert screen.query_one("#chat-pick", Select).value == (
+            "http://127.0.0.1:1234/v1",
+            "qwen2.5:14b",
         )
-        assert screen.query_one("#small-model", Input).value == "qwen2.5:3b"
-        assert screen.query_one("#small-model", Input).disabled is True
-        assert screen.query_one("#small-url", Input).display is False
-        assert screen.query_one("#small-model", Input).display is False
+        assert screen.query_one("#chat-model", Input).value == "qwen2.5:14b"
+        assert screen.query_one("#chat-model", Input).disabled is True
+        assert screen.query_one("#chat-url", Input).display is False
+        assert screen.query_one("#chat-model", Input).display is False
 
 
 async def test_settings_pane_falls_back_to_manual_for_an_undiscovered_model():
@@ -904,7 +885,7 @@ async def test_settings_pane_falls_back_to_manual_for_an_undiscovered_model():
         def get_settings(self) -> SettingsOut:
             return {
                 "roles": {
-                    "small": {
+                    "chat": {
                         "base_url": "http://127.0.0.1:11434/v1",
                         "model": "gone:1b",
                         "api_key_env": None,
@@ -919,14 +900,14 @@ async def test_settings_pane_falls_back_to_manual_for_an_undiscovered_model():
         await pilot.press("s")
         for _ in range(60):
             await pilot.pause(0.05)
-            if screen.query_one("#small-model", Input).value:
+            if screen.query_one("#chat-model", Input).value:
                 break
 
-        assert screen.query_one("#small-pick", Select).value == MANUAL
-        assert screen.query_one("#small-model", Input).value == "gone:1b"
-        assert screen.query_one("#small-model", Input).disabled is False
-        assert screen.query_one("#small-url", Input).display is True
-        assert screen.query_one("#small-model", Input).display is True
+        assert screen.query_one("#chat-pick", Select).value == MANUAL
+        assert screen.query_one("#chat-model", Input).value == "gone:1b"
+        assert screen.query_one("#chat-model", Input).disabled is False
+        assert screen.query_one("#chat-url", Input).display is True
+        assert screen.query_one("#chat-model", Input).display is True
 
 
 async def test_choosing_a_model_fills_the_fields_and_manual_unlocks_them():
@@ -937,22 +918,22 @@ async def test_choosing_a_model_fills_the_fields_and_manual_unlocks_them():
         await pilot.press("s")
         for _ in range(60):
             await pilot.pause(0.05)
-            if screen.query_one("#small-model", Input).value:
+            if screen.query_one("#chat-model", Input).value:
                 break
 
-        large = screen.query_one("#large-pick", Select)
-        large.value = ("http://127.0.0.1:1234/v1", "qwen2.5:14b")
-        large.post_message(Select.Changed(large, large.value))
+        chat = screen.query_one("#chat-pick", Select)
+        chat.value = MANUAL
+        chat.post_message(Select.Changed(chat, MANUAL))
         await pilot.pause()
-        assert screen.query_one("#large-model", Input).value == "qwen2.5:14b"
-        assert screen.query_one("#large-model", Input).disabled is True
+        assert screen.query_one("#chat-url", Input).disabled is False
+        assert screen.query_one("#chat-model", Input).disabled is False
 
         embedding = screen.query_one("#embedding-pick", Select)
-        embedding.value = MANUAL
-        embedding.post_message(Select.Changed(embedding, MANUAL))
+        embedding.value = ("http://127.0.0.1:1234/v1", "text-embedding-nomic")
+        embedding.post_message(Select.Changed(embedding, embedding.value))
         await pilot.pause()
-        assert screen.query_one("#embedding-url", Input).disabled is False
-        assert screen.query_one("#embedding-model", Input).disabled is False
+        assert screen.query_one("#embedding-url", Input).value == "http://127.0.0.1:1234/v1"
+        assert screen.query_one("#embedding-model", Input).disabled is True
 
 
 async def test_settings_is_reachable_without_opening_a_project():

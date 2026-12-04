@@ -20,7 +20,7 @@ SourceType = Literal[
     "other",
 ]
 Status = Literal["pending", "processing", "indexed", "partial", "failed", "missing"]
-Role = Literal["embedding", "small", "large"]
+Role = Literal["embedding", "chat"]
 ModelType = Literal["llm", "embedding"]
 Match = Literal["lexical", "semantic", "both", "graph"]
 

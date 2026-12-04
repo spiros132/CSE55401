@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 
 from thinkshelf.wire import Role
 
-ROLES: tuple[Role, ...] = ("embedding", "small", "large")
+ROLES: tuple[Role, ...] = ("embedding", "chat")
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
@@ -56,8 +56,7 @@ class ModelRole:
 @dataclass(frozen=True)
 class Settings:
     embedding: ModelRole | None = None
-    small: ModelRole | None = None
-    large: ModelRole | None = None
+    chat: ModelRole | None = None
 
     def roles(self) -> dict[Role, ModelRole | None]:
         return {name: getattr(self, name) for name in ROLES}

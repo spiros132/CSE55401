@@ -124,5 +124,4 @@ def test_roles_reject_the_wrong_model_type():
     ]
 
     assert [model["model"] for model in providers.for_role(models, "embedding")] == ["emb"]
-    assert [model["model"] for model in providers.for_role(models, "small")] == ["chat"]
-    assert [model["model"] for model in providers.for_role(models, "large")] == ["chat"]
+    assert [model["model"] for model in providers.for_role(models, "chat")] == ["chat"]

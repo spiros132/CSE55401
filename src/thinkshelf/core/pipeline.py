@@ -10,7 +10,7 @@ from typing import Any
 
 from thinkshelf import paths
 from thinkshelf.core import db, embed, graph, jobs, records, relationships, sources
-from thinkshelf.core.config import NotConfigured, load_settings
+from thinkshelf.core.config import load_settings
 from thinkshelf.core.extract import EXTRACTOR_VERSION, extract
 from thinkshelf.core.llm import LLMError, ModelClient
 from thinkshelf.core.models import utcnow
@@ -98,7 +98,7 @@ def run_import(project_id: str, payload: dict[str, Any]) -> None:
 
 
 def run_transform(project_id: str, payload: dict[str, Any]) -> None:
-    """Sections -> validated records, then hand it to the embedding step (FR-6, FR-22)."""
+    """Sections -> records, then hand it to the embedding step (FR-6). Pure code: no model."""
     source_id = str(payload["source_id"])
     if not paths.project_dir(project_id).is_dir():
         return
@@ -109,53 +109,18 @@ def run_transform(project_id: str, payload: dict[str, Any]) -> None:
         if source is None:
             raise ValueError(f"source {source_id} no longer exists")
 
-        role = load_settings(app).small
-        if role is None:
-            _fail(
-                conn,
-                source_id,
-                NotConfigured("no small model configured; set the three model roles in Settings"),
-            )
-            return
+        built = records.build_records(conn, source_id)
+        previous = [
+            row["id"]
+            for row in conn.execute("SELECT id FROM record WHERE source_id = ?", (source_id,))
+        ]
+        embed.delete_vectors(conn, previous)
+        records.delete_records(conn, source_id)
+        graph.prune(conn)
+        records.store_records(conn, source_id, built)
+        relationships.extract_source(conn, source_id)
 
-        client = ModelClient(role)
-        try:
-            built, rejected = records.build_records(conn, client, source_id)
-            previous = [
-                row["id"]
-                for row in conn.execute("SELECT id FROM record WHERE source_id = ?", (source_id,))
-            ]
-            # Replace the old records only once a replacement exists, so a retry during a
-            # model outage keeps what the project already had.
-            replaced = bool(built) or not previous
-            if replaced:
-                embed.delete_vectors(conn, previous)
-                records.delete_records(conn, source_id)
-                graph.prune(conn)
-                records.store_records(conn, source_id, built)
-                relationships.extract_source(conn, client, source_id)
-        except (LLMError, RuntimeError) as exc:
-            _fail(conn, source_id, exc)
-            raise
-
-        if not replaced:
-            sources.set_source_status(
-                conn,
-                source_id,
-                "partial",
-                error=f"retry failed; kept {len(previous)} existing records",
-            )
-        elif rejected:
-            # FR-9's "partial" means some records exist; none at all is a failure.
-            sources.set_source_status(
-                conn,
-                source_id,
-                "partial" if built else "failed",
-                error=f"{len(rejected)} section(s) produced no valid record",
-                section_count=None,
-            )
-        if replaced:
-            jobs.enqueue(app, project_id, EMBED, {"source_id": source_id})
+        jobs.enqueue(app, project_id, EMBED, {"source_id": source_id})
     finally:
         conn.close()
         app.close()

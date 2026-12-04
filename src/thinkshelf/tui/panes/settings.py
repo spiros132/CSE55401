@@ -7,13 +7,13 @@ from typing import ClassVar, override
 from textual import work
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, Input, Label, Select, Static
+from textual.widgets import Button, Input, Label, Select
 
 from thinkshelf.tui.client import DaemonError
 from thinkshelf.tui.panes.base import BasePane
 from thinkshelf.wire import HealthOut, ProviderModel, ProvidersOut, Role, SettingsOut
 
-ROLE_NAMES: tuple[Role, ...] = ("embedding", "small", "large")
+ROLE_NAMES: tuple[Role, ...] = ("embedding", "chat")
 MANUAL = "manual"
 
 
@@ -55,7 +55,7 @@ class SettingsPane(BasePane):
 
     _info: ProvidersOut = {
         "providers": [],
-        "roles": {"embedding": [], "small": [], "large": []},
+        "roles": {"embedding": [], "chat": []},
     }
 
     @override
@@ -106,7 +106,7 @@ class SettingsPane(BasePane):
             )
             return {
                 "providers": [],
-                "roles": {"embedding": [], "small": [], "large": []},
+                "roles": {"embedding": [], "chat": []},
             }
 
     def _show(self, info: ProvidersOut, settings: SettingsOut) -> None:

@@ -48,7 +48,7 @@ def client(monkeypatch, tmp_path):
                 "/settings",
                 json={
                     "roles": {
-                        "small": {"base_url": base_url, "model": "stub-small"},
+                        "chat": {"base_url": base_url, "model": "stub-small"},
                         "embedding": {"base_url": base_url, "model": "stub-embed"},
                     }
                 },
@@ -360,7 +360,7 @@ def test_search_returns_generated_records_with_page_locations(client, tmp_path):
     assert hit["source_name"] == "attention.pdf"
     assert hit["page_no"] == 1
     assert "quadratic memory" in hit["excerpt"]
-    assert hit["model"] == "stub-small"
+    assert hit["model"] == ""  # records are built from the extracted text, not by a model
 
 
 def test_related_material_is_cited_and_explained(client, tmp_path):
@@ -369,8 +369,8 @@ def test_related_material_is_cited_and_explained(client, tmp_path):
     pdf = make_pdf(
         tmp_path / "retrieval.pdf",
         [
-            "Sparse retrieval compares dense retrieval baselines.",
-            "Retrieval evaluation uses recall at five.",
+            "Sparse retrieval beats BM25 on recall.",
+            "BM25 evaluation uses recall at five.",
         ],
     )
     client.post(f"/projects/{project['id']}/sources", json={"paths": [pdf]})
@@ -428,7 +428,7 @@ def test_record_detail_returns_the_full_selected_section(client, tmp_path):
 def test_chat_uses_project_evidence_and_saves_cited_history(client, tmp_path):
     client, model = client
     project = client.post("/projects", json={"name": "Chat"}).json()
-    pdf = make_pdf(tmp_path / "chat.pdf", ["Attention is the key idea in this project."])
+    pdf = make_pdf(tmp_path / "chat.pdf", ["Attention is the key idea in this project. Transformers rely on it."])
     client.post(f"/projects/{project['id']}/sources", json={"paths": [pdf]})
     assert wait_until_done(client, project["id"])["status"] == "indexed"
 
@@ -450,27 +450,7 @@ def test_chat_uses_project_evidence_and_saves_cited_history(client, tmp_path):
     evidence_ids = {record["record_id"] for record in model.last_chat["evidence"]}
     assert model.last_chat["relationships"]
     assert all(item["record_id"] in evidence_ids for item in model.last_chat["relationships"])
-    assert model.chat_calls >= 2  # indexing plus the answer
-
-
-def test_relationship_extraction_failure_does_not_fail_indexing(client, tmp_path):
-    client, model = client
-    model.bad_graph = True
-    project = client.post("/projects", json={"name": "Bad graph"}).json()
-    pdf = make_pdf(tmp_path / "graph.pdf", ["Relationship extraction may fail."])
-    client.post(f"/projects/{project['id']}/sources", json={"paths": [pdf]})
-
-    source = wait_until_done(client, project["id"])
-
-    assert source["status"] == "indexed"
-    index = db.open_index_db(project["id"])
-    try:
-        assert index.execute("SELECT count(*) FROM relationship").fetchone()[0] == 0
-        status = index.execute("SELECT status FROM record_graph").fetchone()
-        assert status is not None
-        assert status["status"] == "failed"
-    finally:
-        index.close()
+    assert model.chat_calls == 1  # ingest makes no model calls; only the answer does
 
 
 def test_chat_reports_insufficient_evidence_without_calling_the_answer_model(client):
@@ -488,6 +468,23 @@ def test_chat_reports_insufficient_evidence_without_calling_the_answer_model(cli
     assert message["citations"] == []
     assert model.chat_calls == 0
     assert len(client.get(f"/projects/{project['id']}/chat").json()["messages"]) == 2
+
+
+def test_chat_without_a_chat_model_reports_what_to_configure(client, tmp_path):
+    client, _ = client
+    replace_role(client, "chat", None)
+    project = client.post("/projects", json={"name": "No chat model"}).json()
+    client.post(
+        f"/projects/{project['id']}/sources",
+        json={"paths": [make_pdf(tmp_path / "evidence.pdf", ["Attention reduces memory."])]},
+    )
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+
+    response = client.post(f"/projects/{project['id']}/chat", json={"question": "What reduces memory?"})
+
+    assert response.status_code == 503
+    assert "configure a chat model" in response.json()["detail"]
+    assert client.get(f"/projects/{project['id']}/chat").json()["messages"] == []
 
 
 def test_cancelled_chat_request_is_not_saved(client):
@@ -552,31 +549,11 @@ def test_search_filters_by_source_type(client, tmp_path):
     assert {row["source_type"] for row in result["results"]} == {"other"}
 
 
-def test_invalid_model_records_are_flagged_and_the_source_fails(client, tmp_path):
-    client, model = client
-    model.reject_json = True
-    project = client.post("/projects", json={"name": "Bad records"}).json()
-    pdf = make_pdf(tmp_path / "bad-output.pdf", ["A valid source, invalid model output."])
-
-    client.post(f"/projects/{project['id']}/sources", json={"paths": [pdf]})
-    source = wait_until_done(client, project["id"])
-
-    # No valid record at all is a failure; "partial" would hide that nothing was indexed.
-    assert source["status"] == "failed"
-    assert "produced no valid record" in source["error"]
-    assert (
-        client.post(f"/projects/{project['id']}/search", json={"query": "valid source"}).json()[
-            "results"
-        ]
-        == []
-    )
-
-
 def test_remote_model_is_rejected(client):
     client, _ = client
     denied = client.put(
         "/settings",
-        json={"roles": {"small": {"base_url": "https://example.com/v1", "model": "cloud"}}},
+        json={"roles": {"chat": {"base_url": "https://example.com/v1", "model": "cloud"}}},
     )
     assert denied.status_code == 400
     assert "only local providers are supported" in denied.json()["detail"]
@@ -592,7 +569,7 @@ def test_changed_source_replaces_its_derived_indexes(client, tmp_path):
     ][0]
     assert wait_until_done(client, project["id"])["status"] == "indexed"
 
-    make_pdf(pdf, ["currentotter retrieval finding"])
+    make_pdf(pdf, ["Otter retrieval beats Zebra baseline."])
     response = client.post(f"/projects/{project['id']}/sources", json={"paths": [str(pdf)]})
     assert response.json()["added"][0]["id"] == source["id"]
     assert wait_until_done(client, project["id"])["status"] == "indexed"
@@ -629,20 +606,20 @@ def test_search_and_chat_fall_back_to_lexical_when_the_embedding_server_is_down(
     assert response.json()["citations"][0]["source_name"] == "down.pdf"
 
 
-def test_failed_records_are_not_reported_indexed_without_an_embedding_model(client, tmp_path):
-    client, model = client
-    model.reject_json = True
+def test_sources_index_without_any_model_configured(client, tmp_path):
+    client, _ = client
     replace_role(client, "embedding", None)
-    project = client.post("/projects", json={"name": "Lexical only"}).json()
-    client.post(
-        f"/projects/{project['id']}/sources",
-        json={"paths": [make_pdf(tmp_path / "rejected.pdf", ["Valid text, invalid output."])]},
-    )
+    replace_role(client, "chat", None)
+    project = client.post("/projects", json={"name": "No models"}).json()
+    pdf = make_pdf(tmp_path / "unconfigured.pdf", ["Plain text indexes lexically."])
+    client.post(f"/projects/{project['id']}/sources", json={"paths": [pdf]})
 
     source = wait_until_done(client, project["id"])
 
-    assert source["status"] == "failed"
-    assert "produced no valid record" in source["error"]
+    # Records are built from the extracted text, so ingest needs no model at all.
+    assert source["status"] == "indexed"
+    result = client.post(f"/projects/{project['id']}/search", json={"query": "indexes lexically"})
+    assert result.json()["results"]
 
 
 def test_unexpected_job_error_fails_the_source_instead_of_leaving_it_processing(
@@ -679,26 +656,27 @@ def test_unexpected_job_error_fails_the_source_instead_of_leaving_it_processing(
     app.close()
 
 
-def test_retry_during_a_model_outage_keeps_the_existing_records(client, tmp_path):
+def test_retry_recovers_a_source_after_an_embedding_outage(client, tmp_path):
     client, _ = client
-    small = client.get("/settings").json()["roles"]["small"]
+    embedding = client.get("/settings").json()["roles"]["embedding"]
     project = client.post("/projects", json={"name": "Outage"}).json()
     added = client.post(
         f"/projects/{project['id']}/sources",
         json={"paths": [make_pdf(tmp_path / "keep.pdf", ["first page", "second page"])]},
     ).json()["added"][0]
     assert wait_for_source(client, project["id"], added["id"])["status"] == "indexed"
-    replace_role(client, "small", {"base_url": DEAD_ENDPOINT, "model": "stub-small"})
+    replace_role(client, "embedding", {"base_url": DEAD_ENDPOINT, "model": "stub-embed"})
 
     client.post(f"/projects/{project['id']}/sources/{added['id']}/retry")
     settled = wait_for_source(client, project["id"], added["id"])
 
+    # Records are model-free and survive; only the embedding step fails.
     assert settled["status"] == "partial"
-    assert "kept 2 existing records" in settled["error"]
+    assert settled["error"]
     results = client.post(f"/projects/{project['id']}/search", json={"query": "page"}).json()
     assert len(results["results"]) == 2
 
-    replace_role(client, "small", small)
+    replace_role(client, "embedding", embedding)
     client.post(f"/projects/{project['id']}/sources/{added['id']}/retry")
     assert wait_for_source(client, project["id"], added["id"])["status"] == "indexed"
 

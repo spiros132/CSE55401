@@ -39,7 +39,7 @@ def test_empty_page_yields_no_section(tmp_path):
     assert all(section.has_text for section in sections)
 
 
-def test_headings_split_one_page_into_sections(tmp_path):
+def test_headings_stay_on_their_page_as_markdown(tmp_path):
     path = tmp_path / "headings.pdf"
     document = pymupdf.open()
     page = document.new_page()
@@ -52,10 +52,12 @@ def test_headings_split_one_page_into_sections(tmp_path):
 
     sections = extract_pdf(path)
 
-    assert [section.ordinal for section in sections] == [1, 2]
-    assert [section.page_no for section in sections] == [1, 1]
-    assert [section.title for section in sections] == ["3 Method", "3.1 Baseline"]
-    assert "BM25" in sections[1].text
+    # pymupdf4llm yields one markdown chunk per page; headings stay inside the chunk.
+    assert [section.ordinal for section in sections] == [1]
+    assert [section.page_no for section in sections] == [1]
+    assert sections[0].title == "3 Method"
+    assert "# 3 Method" in sections[0].text
+    assert "BM25" in sections[0].text
 
 
 def test_table_is_kept_whole_as_markdown(tmp_path):
@@ -78,10 +80,9 @@ def test_table_is_kept_whole_as_markdown(tmp_path):
 
     sections = extract_pdf(path)
 
-    tables = [section for section in sections if section.kind == "table"]
-    assert len(tables) == 1
-    assert "|BM25|0.31|" in tables[0].text
-    assert tables[0].page_no == 1
+    assert len(sections) == 1
+    assert "|BM25|0.31|" in sections[0].text
+    assert sections[0].page_no == 1
 
 
 def test_scanned_pdf_raises_readable_error(tmp_path):

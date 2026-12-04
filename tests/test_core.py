@@ -19,7 +19,7 @@ def test_data_dir_is_private(monkeypatch, tmp_path):
 def test_settings_default_to_unconfigured(monkeypatch, tmp_path):
     conn = db.open_app_db(tmp_path / "app.db")
     settings = config.load_settings(conn)
-    assert settings.roles() == {"embedding": None, "small": None, "large": None}
+    assert settings.roles() == {"embedding": None, "chat": None}
 
 
 def test_settings_round_trip(monkeypatch, tmp_path):
@@ -27,14 +27,13 @@ def test_settings_round_trip(monkeypatch, tmp_path):
     conn.executescript(
         """
         INSERT INTO setting (key, value) VALUES
-          ('model_roles', '{"small": {"base_url": "http://127.0.0.1:11434/v1", "model": "qwen2.5:3b"}}'),
+          ('model_roles', '{"chat": {"base_url": "http://127.0.0.1:11434/v1", "model": "qwen2.5:3b"}}'),
           ('remote_enabled', 'true');
         """
     )
     settings = config.load_settings(conn)
     # The stale remote_enabled key from an older app.db must be ignored, not crash loading.
-    assert settings.small == config.ModelRole("http://127.0.0.1:11434/v1", "qwen2.5:3b")
-    assert settings.large is None
+    assert settings.chat == config.ModelRole("http://127.0.0.1:11434/v1", "qwen2.5:3b")
 
 
 def test_migrate_is_idempotent(tmp_path):
@@ -65,7 +64,7 @@ def test_corrupt_model_roles_json_falls_back_to_defaults(tmp_path):
 
     settings = config.load_settings(conn)
 
-    assert settings.roles() == {"embedding": None, "small": None, "large": None}
+    assert settings.roles() == {"embedding": None, "chat": None}
 
 
 def test_data_dir_overrides_are_made_absolute(monkeypatch, tmp_path):
@@ -80,12 +79,16 @@ def test_lm_studio_bare_server_url_uses_its_openai_api(monkeypatch, tmp_path):
     conn = db.open_app_db()
     conn.execute(
         "INSERT INTO setting (key, value) VALUES ('model_roles', ?)",
-        ('{"small": {"base_url": "http://127.0.0.1:1234", "model": "gemma"}}',),
+        (
+            '{"chat": {"base_url": "http://127.0.0.1:1234", "model": "gemma"}, '
+            '"small": {"base_url": "http://127.0.0.1:1/v1", "model": "gone"}}',
+        ),
     )
 
     settings = config.load_settings(conn)
 
-    assert settings.small == config.ModelRole("http://127.0.0.1:1234/v1", "gemma")
+    # Stale small/large keys from an older app.db are ignored; chat is the only llm role.
+    assert settings.chat == config.ModelRole("http://127.0.0.1:1234/v1", "gemma")
 
 
 def test_index_migration_replaces_the_keyword_graph(tmp_path):
