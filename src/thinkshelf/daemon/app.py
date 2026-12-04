@@ -24,7 +24,7 @@ from thinkshelf.core import (
     retrieve,
     sources,
 )
-from thinkshelf.core.extract import SUPPORTED_SUFFIXES
+from thinkshelf.core.extract import EXTRACTOR_VERSION, SUPPORTED_SUFFIXES
 from thinkshelf.core.llm import LLMError, ModelClient
 from thinkshelf.core.models import SOURCE_TYPES
 from thinkshelf.daemon import workers
@@ -140,6 +140,7 @@ def create_app() -> FastAPI:
             "status": "ok",
             "version": __version__,
             "data_dir": str(paths.data_dir()),
+            "extractor_version": EXTRACTOR_VERSION,
             "models": dict(zip(config.ROLES, probes, strict=True)),
             "source_types": list(SOURCE_TYPES),
             "extensions": sorted(SUPPORTED_SUFFIXES),

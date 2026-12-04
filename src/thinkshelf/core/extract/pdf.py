@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import io
-import sys
 from pathlib import Path
 
 import pymupdf
@@ -12,6 +10,23 @@ import pymupdf4llm
 from thinkshelf.core.models import Section
 
 TITLE_MAX = 120
+
+
+class _Discard:
+    """A write-only sink that throws parser chatter away."""
+
+    def write(self, text: str) -> int:
+        return len(text)
+
+    def flush(self) -> None:
+        return None
+
+
+# pymupdf4llm prints parser messages (e.g. the RapidOCR advert) through
+# pymupdf.message. Install the discard sink once at import: per-extraction
+# set/reset would race between concurrent worker threads. Genuine failures
+# still surface as exceptions; only log chatter is silenced.
+pymupdf.set_messages(stream=_Discard())
 
 
 def _title_of(text: str) -> str:
@@ -26,18 +41,10 @@ def _title_of(text: str) -> str:
 
 
 def _extract(document: pymupdf.Document) -> list[Section]:
-    # pymupdf4llm prints parser chatter (e.g. the RapidOCR advert) through
-    # pymupdf.message; swallow it so daemon logs stay clean. Global state: two
-    # concurrent extractions could leak a message to stdout, harmless.
-    sink = io.StringIO()
-    pymupdf.set_messages(stream=sink)
-    try:
-        # page_chunks=True yields one markdown chunk per page with its 1-based page
-        # number; image-only pages come back blank and are skipped, so a scanned
-        # PDF fails below.
-        chunks = pymupdf4llm.to_markdown(document, page_chunks=True)
-    finally:
-        pymupdf.set_messages(stream=sys.stdout)
+    # page_chunks=True yields one markdown chunk per page with its 1-based page
+    # number; image-only pages come back blank and are skipped, so a scanned
+    # PDF fails below.
+    chunks = pymupdf4llm.to_markdown(document, page_chunks=True)
     sections: list[Section] = []
     for chunk in chunks:
         text = str(chunk["text"]).strip()

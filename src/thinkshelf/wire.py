@@ -150,6 +150,7 @@ class HealthOut(TypedDict):
     status: str
     version: str
     data_dir: str
+    extractor_version: str
     models: dict[Role, ModelProbe]
     source_types: list[SourceType]
     extensions: list[str]

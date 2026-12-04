@@ -41,6 +41,7 @@ HEALTH: HealthOut = {
     "status": "ok",
     "version": "0.1.0",
     "data_dir": "/tmp/store",
+    "extractor_version": "6",
     "models": {
         "embedding": {"configured": False, "reachable": None, "model_available": None},
         "chat": {
@@ -407,13 +408,30 @@ async def test_opening_a_project_fills_the_sources_screen():
         table = screen.query_one("#sources-table", DataTable)
         assert table.row_count == 2
         indexed = table.get_row("s1")
-        assert str(indexed[2]) == "● indexed"
+        # Indexed under an older extractor: the status says so, press R to rebuild.
+        assert str(indexed[2]) == "● indexed · outdated"
         assert indexed[4] == ""
         failed = table.get_row("s2")
         assert str(failed[2]) == "✖ failed"
         assert failed[4] == "not a readable PDF"
         assert "Sparse attention" in str(screen.query_one("#crumb", Static).content)
         assert screen.query_one("#sources-empty", Static).styles.padding.left == 1
+
+
+async def test_current_extractor_version_shows_a_plain_indexed_status():
+    app = ThinkShelf(client=FakeClient(), autostart=False)
+    async with app.run_test(size=(120, 32)) as pilot:
+        screen = await open_project(app, pilot)
+        current = (
+            app.health["extractor_version"] if app.health is not None else ""
+        )
+        for source in screen.sources:
+            source["extractor_version"] = current
+        screen.show(screen.sources, "No sources yet — press a to add one.")
+        await pilot.pause()
+
+        table = screen.query_one("#sources-table", DataTable)
+        assert str(table.get_row("s1")[2]) == "● indexed"
 
 
 async def test_escape_from_a_project_returns_to_the_projects_list():

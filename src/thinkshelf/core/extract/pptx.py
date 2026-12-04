@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import zipfile
+from collections.abc import Iterable, Iterator
 from pathlib import Path
+from typing import Any
 
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
@@ -14,7 +16,7 @@ from thinkshelf.core.models import Section
 TITLE_MAX = 120
 
 
-def _walk(shapes):
+def _walk(shapes: Iterable[Any]) -> Iterator[Any]:
     """Flatten a shape tree: text hidden inside group shapes still counts."""
     for shape in shapes:
         if shape.shape_type == MSO_SHAPE_TYPE.GROUP:

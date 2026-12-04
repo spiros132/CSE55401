@@ -9,6 +9,7 @@ from __future__ import annotations
 import sqlite3
 
 from thinkshelf.core.db import transaction
+from thinkshelf.core.relationships import RELATION
 
 # An entity in more than a fifth of the records (and at least three) links nothing useful.
 COMMON_SHARE = 0.2
@@ -54,6 +55,28 @@ def neighbours(
         (*record_ids, *record_ids, _cap(conn), limit),
     ).fetchall()
     return [int(row["record_id"]) for row in rows]
+
+
+def relations_between(
+    conn: sqlite3.Connection, record_a: int, record_b: int, limit: int = 2
+) -> list[str]:
+    """Typed assertions stored in either record, as readable strings.
+
+    Used to explain why two records relate; co-occurrence rows are skipped.
+    """
+    rows = conn.execute(
+        """
+        SELECT s.name AS source, r.relation, t.name AS target
+          FROM relationship r
+          JOIN entity s ON s.id = r.source_entity_id
+          JOIN entity t ON t.id = r.target_entity_id
+         WHERE r.record_id IN (?, ?) AND r.relation != ?
+         ORDER BY r.id
+         LIMIT ?
+        """,
+        (record_a, record_b, RELATION, limit),
+    ).fetchall()
+    return [f"{row['source']} {row['relation']} {row['target']}" for row in rows]
 
 
 def related(

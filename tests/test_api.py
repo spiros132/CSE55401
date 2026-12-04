@@ -405,7 +405,10 @@ def test_related_material_is_cited_and_explained(client, tmp_path):
     assert response.status_code == 200
     related = response.json()["results"][0]
     assert related["page_no"] == 2
-    assert related["excerpt"].startswith("shares entities:")
+    # A typed assertion leads the excerpt when one exists, else it starts with shares.
+    excerpt = related["excerpt"]
+    assert excerpt.endswith("shares entities: BM25")
+    assert excerpt.startswith("shares entities:") or " · shares entities:" in excerpt
     assert related["matched"] == "graph"
     assert related["source_name"] == "retrieval.pdf"
     assert (

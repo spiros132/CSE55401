@@ -252,10 +252,12 @@ def related_hits(
         record = hydrated.get(neighbour)
         if record is None:
             continue
+        relations = graph.relations_between(conn, record_id, neighbour)
+        prefix = f"{relations[0]} · " if relations else ""
         results.append(
             {
                 **record,
-                "excerpt": f"shares entities: {shared}"[:EXCERPT_CHARS],
+                "excerpt": f"{prefix}shares entities: {shared}"[:EXCERPT_CHARS],
                 "score": round(weight, 6),
                 "matched": "graph",
             }

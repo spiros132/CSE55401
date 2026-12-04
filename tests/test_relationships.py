@@ -60,7 +60,7 @@ def pairs(conn: sqlite3.Connection) -> list[tuple[str, str, str]]:
     ]
 
 
-def test_entities_come_from_title_and_capitalized_terms(index):
+def test_entities_come_from_operands_title_and_capitalized_terms(index):
     add_source(index)
     add_record(
         index,
@@ -70,7 +70,8 @@ def test_entities_come_from_title_and_capitalized_terms(index):
 
     relationships.extract_source(index, "s1")
 
-    assert names(index) == ["Attention", "Sparse Attention", "BM25"]
+    # Typed-relation operands first, then heading terms and capitalized terms.
+    assert names(index) == ["Sparse Attention", "memory", "Attention", "BM25"]
 
 
 def test_entity_names_are_deduped_case_insensitively(index):
@@ -79,7 +80,7 @@ def test_entity_names_are_deduped_case_insensitively(index):
 
     relationships.extract_source(index, "s1")
 
-    assert names(index) == ["Graph RAG"]
+    assert names(index) == ["Graph RAG", "retrieval"]
 
 
 def test_entities_are_capped(index):
@@ -95,7 +96,7 @@ def test_entities_are_capped(index):
     )
 
 
-def test_relationships_are_co_occurrence_pairs(index):
+def test_relationships_come_from_parsed_assertions(index):
     add_source(index)
     record = add_record(
         index, title="Attention", text="Sparse Attention reduces memory."
@@ -103,13 +104,12 @@ def test_relationships_are_co_occurrence_pairs(index):
 
     relationships.extract_source(index, "s1")
 
-    assert pairs(index) == [
-        ("Attention", "co-occurs with", "Sparse Attention"),
-    ]
+    assert pairs(index) == [("Sparse Attention", "reduces", "memory")]
     row = index.execute(
         "SELECT description, model, prompt_version FROM relationship"
     ).fetchone()
-    assert row["description"] == "Appear together in “Attention”."
+    # The sentence itself is the description, so explanations stay source-grounded.
+    assert row["description"] == "Sparse Attention reduces memory."
     assert row["model"] == ""
     status = index.execute(
         "SELECT status, model, prompt_version FROM record_graph WHERE record_id = ?",
@@ -117,6 +117,57 @@ def test_relationships_are_co_occurrence_pairs(index):
     ).fetchone()
     assert status["status"] == "ok"
     assert status["model"] == ""
+
+
+def test_relationships_fall_back_to_co_occurrence(index):
+    add_source(index)
+    add_record(
+        index,
+        title="Attention",
+        text="Sparse Attention and BM25, together here.",
+    )
+
+    relationships.extract_source(index, "s1")
+
+    assert pairs(index) == [
+        ("Attention", "co-occurs with", "Sparse Attention"),
+        ("Attention", "co-occurs with", "BM25"),
+        ("Sparse Attention", "co-occurs with", "BM25"),
+    ]
+    row = index.execute("SELECT description FROM relationship").fetchone()
+    assert row["description"] == "Appear together in “Attention”."
+
+
+def test_relationships_skip_negated_assertions(index):
+    add_source(index)
+    add_record(
+        index,
+        title="Attention",
+        text="Sparse attention does not reduce memory.",
+    )
+
+    relationships.extract_source(index, "s1")
+
+    # No typed edge survives the negation; only lexical co-occurrence does.
+    assert all(relation == "co-occurs with" for _, relation, _ in pairs(index))
+    assert ("Sparse", "reduces", "memory") not in pairs(index)
+
+
+def test_relationships_parse_past_tense_and_prep_objects(index):
+    add_source(index)
+    add_record(
+        index,
+        title="Art history",
+        text=(
+            "Impressionism influenced modern abstract artists. "
+            "The technique is based on optical mixing."
+        ),
+    )
+
+    relationships.extract_source(index, "s1")
+
+    assert ("Impressionism", "influences", "modern abstract artists") in pairs(index)
+    assert ("technique", "is based on", "optical mixing") in pairs(index)
 
 
 def test_relationships_are_capped(index):
@@ -133,12 +184,29 @@ def test_relationships_are_capped(index):
 
 def test_a_single_entity_has_no_relationship(index):
     add_source(index)
-    add_record(index, text="Attention is the only capitalized word here.")
+    add_record(index, text="Attention.")
 
     relationships.extract_source(index, "s1")
 
     assert names(index) == ["Attention"]
     assert pairs(index) == []
+
+
+def test_relations_between_reports_typed_assertions(index):
+    add_source(index)
+    first = add_record(index, text="Sparse Attention reduces memory.")
+    second = add_record(
+        index, text="The memory use of dense attention is huge. Sparse Attention helps."
+    )
+    relationships.extract_source(index, "s1")
+
+    assert graph.relations_between(index, first, second) == [
+        "Sparse Attention reduces memory"
+    ]
+    # The reverse direction finds the same stored assertion.
+    assert graph.relations_between(index, second, first) == [
+        "Sparse Attention reduces memory"
+    ]
 
 
 def test_context_carries_entity_and_relationship_provenance(index):
@@ -153,14 +221,15 @@ def test_context_carries_entity_and_relationship_provenance(index):
     assert [entity["name"] for entity in context["entities"]] == [
         "Attention",
         "Sparse Attention",
+        "memory",
     ]
     assert {entity["record_id"] for entity in context["entities"]} == {record}
     assert context["relationships"] == [
         {
-            "source": "Attention",
-            "relation": "co-occurs with",
-            "target": "Sparse Attention",
-            "description": "Appear together in “Attention”.",
+            "source": "Sparse Attention",
+            "relation": "reduces",
+            "target": "memory",
+            "description": "Sparse Attention reduces memory.",
             "record_id": record,
         }
     ]

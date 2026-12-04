@@ -99,6 +99,14 @@ class ProjectScreen(BaseScreen):
         table.clear()
         for source in sources:
             label, style = STATUS.get(source["status"], (source["status"], ""))
+            health = self.app.health
+            if (
+                source["status"] == "indexed"
+                and health is not None
+                and source["extractor_version"] != health["extractor_version"]
+            ):
+                # The extractor changed since this source was indexed; R rebuilds it.
+                label, style = f"{label} · outdated", "yellow"
             table.add_row(
                 source["name"],
                 source["source_type"].replace("_", " "),
