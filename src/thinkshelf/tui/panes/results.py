@@ -28,32 +28,34 @@ class ResultsPane(BasePane):
         yield ListView(id="results-list")
         yield Static("", id="results-empty")
 
-    def on_mount(self) -> None:
-        self.show("", [], True)
+    async def on_mount(self) -> None:
+        await self.show("", [], True)
 
-    def show(self, query: str, results: list[SearchHit], semantic_used: bool) -> None:
+    async def show(self, query: str, results: list[SearchHit], semantic_used: bool) -> None:
         """A new search replaces the stack, so ``esc`` no longer goes further back."""
         self.previous = None
-        self._render_results(query, results, semantic_used)
+        await self._render_results(query, results, semantic_used)
 
-    def show_related(self, results: list[SearchHit]) -> None:
+    async def show_related(self, results: list[SearchHit]) -> None:
         self.previous = (self.query_text, self.results, self.semantic_used)
-        self._render_results("related material", results, True)
+        await self._render_results("related material", results, True)
 
-    def back(self) -> bool:
+    async def back(self) -> bool:
         if self.previous is None:
             return False
         query, results, semantic_used = self.previous
         self.previous = None
-        self._render_results(query, results, semantic_used)
+        await self._render_results(query, results, semantic_used)
         return True
 
-    def _render_results(self, query: str, results: list[SearchHit], semantic_used: bool) -> None:
+    async def _render_results(self, query: str, results: list[SearchHit], semantic_used: bool) -> None:
         self.query_text = query
         self.results = results
         self.semantic_used = semantic_used
         view = self.query_one("#results-list", ListView)
-        view.clear()
+        # clear() removes rows asynchronously; await it or re-appending result-N ids
+        # collides with rows still pending removal.
+        await view.clear()
         for result in results:
             location = f"p. {result['page_no']}" if result["page_no"] is not None else "source"
             meta = f"{result['source_name']} · {location} · {result['matched']}"

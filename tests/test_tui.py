@@ -433,6 +433,31 @@ async def test_search_prompt_pushes_results_into_the_same_screen():
         assert screen.query_one("#sources-table", DataTable).row_count == 2
 
 
+async def test_searching_again_replaces_the_results_without_crashing():
+    app = ThinkShelf(client=FakeClient(), autostart=False)
+    async with app.run_test(size=(120, 32)) as pilot:
+        screen = await open_shell(app, pilot)
+        await open_project(app, pilot, screen)
+
+        await pilot.press("/", *"attention", "enter")
+        results = screen.query_one("#results-list", ListView)
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if results.children:
+                break
+
+        await pilot.press("/", *"attention", "enter")
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if len(results.children) == 1:
+                break
+
+        # Re-appending result-N ids while the previous rows were still pending
+        # removal used to crash with DuplicateIds.
+        assert len(results.children) == 1
+        assert screen.query_one("#result-1")
+
+
 async def test_search_result_excerpt_wraps_instead_of_scrolling_horizontally():
     class LongExcerptClient(FakeClient):
         @override

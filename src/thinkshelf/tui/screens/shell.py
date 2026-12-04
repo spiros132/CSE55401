@@ -125,8 +125,8 @@ class ShellScreen(BaseScreen):
             self._show_results, query, response["results"], response["semantic_used"]
         )
 
-    def _show_results(self, query: str, results: list[SearchHit], semantic_used: bool) -> None:
-        self.results_pane.show(query, results, semantic_used)
+    async def _show_results(self, query: str, results: list[SearchHit], semantic_used: bool) -> None:
+        await self.results_pane.show(query, results, semantic_used)
         self._set_pane("results")
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
@@ -169,8 +169,8 @@ class ShellScreen(BaseScreen):
             return
         self.app.call_from_thread(self._show_related, response["results"])
 
-    def _show_related(self, results: list[SearchHit]) -> None:
-        self.results_pane.show_related(results)
+    async def _show_related(self, results: list[SearchHit]) -> None:
+        await self.results_pane.show_related(results)
         self._set_pane("results")
 
     # --- panes and chrome -------------------------------------------------
@@ -276,13 +276,13 @@ class ShellScreen(BaseScreen):
             )
         )
 
-    def action_escape(self) -> None:
+    async def action_escape(self) -> None:
         prompt = self.query_one("#prompt", Input)
         if prompt.has_focus:
             prompt.value = ""
             self._set_pane(self.current_pane)
             return
-        if self.current_pane == "results" and self.results_pane.back():
+        if self.current_pane == "results" and await self.results_pane.back():
             self._set_pane("results")
             return
         if self.current_pane != "sources":
