@@ -55,6 +55,8 @@ select = ["E4", "E7", "E9", "F", "ANN"]
 "tests/**" = ["ANN"]
 # The HTTP client's private seam returns decoded JSON, which is untyped until a method casts it.
 "src/thinkshelf/tui/client.py" = ["ANN401"]
+# python-pptx shapes are a dynamic hierarchy: .image/.table/.text only exist on subclasses.
+"src/thinkshelf/core/extract/pptx.py" = ["ANN401"]
 
 [tool.ty.rules]
 all = "error"

@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
 from thinkshelf import paths
-from thinkshelf.core import db, embed, graph, jobs, records, relationships, sources
-from thinkshelf.core.config import load_settings
-from thinkshelf.core.extract import EXTRACTOR_VERSION, extract
+from thinkshelf.core import db, embed, graph, jobs, records, relationships, sources, vision
+from thinkshelf.core.config import ModelRole, load_settings
+from thinkshelf.core.extract import EXTRACTOR_VERSION, Describer, extract
 from thinkshelf.core.llm import LLMError, ModelClient
 from thinkshelf.core.models import utcnow
 from thinkshelf.wire import SourceOut
@@ -20,9 +21,10 @@ IMPORT = "import_source"
 TRANSFORM = "transform_source"
 EMBED = "embed_source"
 
-# One local embedding server is the bottleneck: concurrent embed jobs race on the
-# model-changed drop/re-embed and overload the endpoint, so they run one at a time.
-_EMBED_LOCK = threading.Lock()
+# One local model server (LM Studio) JIT-loads one model at a time; a vision
+# import and an embed job running together cancel each other's model load.
+_MODEL_LOCK = threading.Lock()
+_EMBED_ATTEMPTS = ((1, 0.0), (2, 2.0), (3, 5.0))
 
 
 def _fail(conn: sqlite3.Connection, source_id: str, exc: Exception) -> None:
@@ -51,6 +53,23 @@ def _fail_unexpected(project_id: str, payload: dict[str, Any], exc: Exception) -
         )
     finally:
         conn.close()
+
+
+def _describer(conn: sqlite3.Connection, role: ModelRole) -> Describer:
+    """A vision describer backed by the persistent per-image cache (table v6)."""
+    client = ModelClient(role)
+    cache: dict[str, str] = {
+        str(row["digest"]): str(row["description"])
+        for row in conn.execute("SELECT digest, description FROM image_description")
+    }
+
+    def call(digest: str, image: bytes, mime: str) -> str:
+        return vision.describe_image(client, image, mime)
+
+    describer = Describer(
+        model=role.model, call=call, cache=cache, close=client.close
+    )
+    return describer
 
 
 def run_import(project_id: str, payload: dict[str, Any]) -> None:
@@ -85,16 +104,50 @@ def run_import(project_id: str, payload: dict[str, Any]) -> None:
             embed.delete_vectors(conn, previous)
             records.delete_records(conn, source_id)
             graph.prune(conn)
-            sections = extract(path)
+            describer: Describer | None = None
+            vision_role = load_settings(app).vision
+            if vision_role is not None:
+                describer = _describer(conn, vision_role)
+            try:
+                if describer is not None:
+                    # LM Studio JIT-loads one model at a time: a vision import and an
+                    # embed job at once cancel each other's model load (HTTP 400).
+                    with _MODEL_LOCK:
+                        sections = extract(path, describer)
+                else:
+                    sections = extract(path)
+            finally:
+                if describer is not None:
+                    describer.close()
+            if describer is not None and describer.cache:
+                with db.transaction(conn):
+                    for digest, description in describer.cache.items():
+                        conn.execute(
+                            "INSERT OR IGNORE INTO image_description "
+                            "(digest, description, model, created_at) VALUES (?, ?, ?, ?)",
+                            (digest, description, describer.model, utcnow()),
+                        )
             sources.replace_sections(conn, source_id, sections)
             with db.transaction(conn):
                 conn.execute(
                     "UPDATE source SET extractor_version = ?, imported_at = ? WHERE id = ?",
                     (EXTRACTOR_VERSION, utcnow(), source_id),
                 )
-            sources.set_source_status(
-                conn, source_id, "processing", section_count=len(sections)
-            )
+            if describer is not None and describer.failures:
+                # The usable sections indexed; the undcribed images stay empty (FR-22).
+                sources.set_source_status(
+                    conn,
+                    source_id,
+                    "partial",
+                    error=(
+                        f"{describer.failures} image description(s) failed; "
+                        f"first: {describer.first_error}"
+                    ),
+                )
+            else:
+                sources.set_source_status(
+                    conn, source_id, "processing", section_count=len(sections)
+                )
         except Exception as exc:
             _fail(conn, source_id, exc)
             raise
@@ -148,7 +201,7 @@ def run_embed(project_id: str, payload: dict[str, Any]) -> None:
         if source is None:
             raise ValueError(f"source {source_id} no longer exists")
 
-        with _EMBED_LOCK:
+        with _MODEL_LOCK:
             role = load_settings(app).embedding
             if role is None:
                 _settle(conn, source)
@@ -165,7 +218,19 @@ def run_embed(project_id: str, payload: dict[str, Any]) -> None:
                 )
             ]
             try:
-                embed.store_embeddings(conn, ModelClient(role), rows)
+                for attempt, delay in _EMBED_ATTEMPTS:
+                    if delay:
+                        # LM Studio cancels a JIT model load while another model is
+                        # active; a short wait lets the swap settle (FR-9).
+                        time.sleep(delay)
+                    try:
+                        embed.store_embeddings(conn, ModelClient(role), rows)
+                        break
+                    except (LLMError, RuntimeError):
+                        if attempt == _EMBED_ATTEMPTS[-1][0]:
+                            raise
+                else:
+                    raise RuntimeError("no embedding attempt ran")
             except (LLMError, RuntimeError) as exc:
                 sources.set_source_status(
                     conn, source_id, "partial", error=str(exc)[:500]

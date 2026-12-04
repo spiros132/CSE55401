@@ -265,7 +265,7 @@ def replace_sections(
         conn.execute("DELETE FROM section WHERE source_id = ?", (source_id,))
         conn.executemany(
             "INSERT INTO section (source_id, ordinal, kind, title, page_no, text, has_text, "
-            "image_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "image_path, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     source_id,
@@ -276,6 +276,7 @@ def replace_sections(
                     section.text,
                     int(section.has_text),
                     section.image_path,
+                    section.model,
                 )
                 for section in sections
             ],

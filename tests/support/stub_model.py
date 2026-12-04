@@ -10,7 +10,8 @@ import time
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
+from fastapi.responses import JSONResponse
 
 DIM = 32
 
@@ -33,6 +34,10 @@ class StubModel:
         self.bad_marker = False
         self.smalltalk = False
         self.bad_smalltalk = False
+        self.vision_calls = 0
+        self.vision_fails = False
+        self.embed_failures = 0
+        self.last_vision_image_url = ""
         self.chat_calls = 0
         self.embed_calls = 0
         self.last_chat: dict[str, Any] | None = None
@@ -44,11 +49,34 @@ class StubModel:
         @app.post("/v1/chat/completions")
         def chat(body: dict[str, Any]) -> dict[str, Any]:
             self.chat_calls += 1
+            prompt = body["messages"][-1]["content"]
+            if isinstance(prompt, list):  # a multimodal (vision) request
+                self.vision_calls += 1
+                self.last_vision_image_url = next(
+                    part["image_url"]["url"]
+                    for part in prompt
+                    if part["type"] == "image_url"
+                )
+                if self.vision_fails:
+                    return {"choices": [{"message": {"content": "not json at all"}}]}
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": json.dumps(
+                                    {
+                                        "description": "A diagram showing the data "
+                                        "flow of sparse attention between blocks."
+                                    }
+                                )
+                            }
+                        }
+                    ]
+                }
             system = body["messages"][0]["content"]
             if "current research project" not in system:
                 # Ingest is model-free now; only the answer prompt should ever arrive.
                 return {"choices": [{"message": {"content": "not json at all"}}]}
-            prompt = body["messages"][-1]["content"]
             self.last_chat = json.loads(prompt)
             if self.smalltalk or self.bad_smalltalk:
                 content = {
@@ -84,9 +112,16 @@ class StubModel:
                 }
             return {"choices": [{"message": {"content": json.dumps(content)}}]}
 
-        @app.post("/v1/embeddings")
-        def embeddings(body: dict[str, Any]) -> dict[str, Any]:
+        @app.post("/v1/embeddings", response_model=None)
+        def embeddings(body: dict[str, Any]) -> Response | dict[str, Any]:
             self.embed_calls += 1
+            if self.embed_failures:
+                # LM Studio's answer when a JIT model load is canceled mid-swap.
+                self.embed_failures -= 1
+                return JSONResponse(
+                    status_code=400,
+                    content={"error": 'Failed to load model. Error: Operation canceled.'},
+                )
             inputs = body["input"]
             if isinstance(inputs, str):
                 inputs = [inputs]

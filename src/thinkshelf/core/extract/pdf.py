@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pymupdf
 import pymupdf4llm
 
+from thinkshelf.core.extract.describe import Describer
 from thinkshelf.core.models import Section
 
 TITLE_MAX = 120
+# Logos and icons carry no research content; a real figure is bigger than this.
+MIN_IMAGE_PIXELS = 64
+MIN_IMAGE_BYTES = 10_000
 
 
 class _Discard:
@@ -40,39 +45,82 @@ def _title_of(text: str) -> str:
     return (lines[0] if lines else "")[:TITLE_MAX]
 
 
-def _extract(document: pymupdf.Document) -> list[Section]:
+def _figure_lines(
+    document: pymupdf.Document, page_number: int, describe: Describer
+) -> list[str]:
+    """``[Figure: …]`` lines for the page's raster images; duplicates describe once.
+
+    Vector figures are left as they are: their labels are already text in the
+    page markdown, so a reading model can reconstruct the figure from them.
+    """
+    lines: list[str] = []
+    try:
+        images = document[page_number].get_images(full=True)
+    except Exception:  # a page pymupdf cannot walk must not kill the extraction
+        return lines
+    for xref, *_ in images:
+        try:
+            image = document.extract_image(xref)
+        except Exception:
+            continue
+        if (
+            int(image.get("width", 0)) < MIN_IMAGE_PIXELS
+            or int(image.get("height", 0)) < MIN_IMAGE_PIXELS
+            or len(image["image"]) < MIN_IMAGE_BYTES
+        ):
+            continue
+        digest = hashlib.sha256(image["image"]).hexdigest()
+        if description := describe(digest, image["image"], f"image/{image['ext']}"):
+            lines.append(f"[Figure: {description}]")
+    return lines
+
+
+def _extract(
+    document: pymupdf.Document, describe: Describer | None = None
+) -> list[Section]:
     # page_chunks=True yields one markdown chunk per page with its 1-based page
-    # number; image-only pages come back blank and are skipped, so a scanned
-    # PDF fails below.
+    # number; a scanned page with no extractable text comes back blank and only
+    # fails below when it has no describable images either.
     chunks = pymupdf4llm.to_markdown(document, page_chunks=True)
     sections: list[Section] = []
     for chunk in chunks:
+        page_number = int(chunk["metadata"]["page_number"])
         text = str(chunk["text"]).strip()
-        if not text:
+        figures: list[str] = []
+        section_model = ""
+        if describe is not None:
+            figures = _figure_lines(document, page_number - 1, describe)
+            if figures:
+                section_model = describe.model
+        if not text and not figures:
             continue
+        full = "\n\n".join(part for part in (text, *figures) if part)
         headings = [
             item
             for item in chunk["toc_items"]
             if isinstance(item, str) and item.strip()
         ]
-        title = (headings[-1] if headings else _title_of(text))[:TITLE_MAX]
+        title = (headings[-1] if headings else _title_of(full))[:TITLE_MAX]
         sections.append(
             Section(
                 ordinal=len(sections) + 1,
                 kind="chunk",
                 title=title,
-                page_no=int(chunk["metadata"]["page_number"]),
-                text=text,
+                page_no=page_number,
+                text=full,
+                model=section_model,
             )
         )
     if not sections:
         raise ValueError(
-            "no extractable text: this PDF looks scanned; OCR is not enabled"
+            "no extractable text: this PDF looks scanned; enable a vision model or OCR"
         )
     return sections
 
 
-def extract_pdf(path: Path) -> list[Section]:
+def extract_pdf(
+    path: Path, describe: Describer | None = None
+) -> list[Section]:
     try:
         document = pymupdf.open(path)
     except pymupdf.FileDataError as exc:
@@ -83,6 +131,6 @@ def extract_pdf(path: Path) -> list[Section]:
             raise ValueError("PDF is password protected")
         if document.page_count == 0:
             raise ValueError("PDF has no pages")
-        return _extract(document)
+        return _extract(document, describe)
     finally:
         document.close()

@@ -178,11 +178,29 @@ DROP TABLE IF EXISTS record_concept;
 DROP TABLE IF EXISTS concept;
 """
 
+INDEX_SCHEMA_V5 = """
+-- Which model produced model-made section content, e.g. a vision description (FR-21).
+ALTER TABLE section ADD COLUMN model TEXT NOT NULL DEFAULT '';
+"""
+
+INDEX_SCHEMA_V6 = """
+-- One row per distinct image content hash, so a retry or re-import reuses
+-- descriptions instead of re-describing every figure.
+CREATE TABLE IF NOT EXISTS image_description (
+    digest      TEXT PRIMARY KEY,
+    description TEXT NOT NULL,
+    model       TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
+"""
+
 INDEX_MIGRATIONS: dict[int, str] = {
     1: INDEX_SCHEMA_V1,
     2: INDEX_SCHEMA_V2,
     3: INDEX_SCHEMA_V3,
     4: INDEX_SCHEMA_V4,
+    5: INDEX_SCHEMA_V5,
+    6: INDEX_SCHEMA_V6,
 }
 
 

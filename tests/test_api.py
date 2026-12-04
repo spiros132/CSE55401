@@ -2,6 +2,7 @@
 
 import json
 import time
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +43,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setenv("THINKSHELF_DATA_DIR", str(tmp_path / "store"))
     model = StubModel()
     base_url, server, thread = serve(model)
+    model.base_url = base_url
     try:
         with TestClient(create_app()) as test_client:
             response = test_client.put(
@@ -919,3 +921,225 @@ def test_lexical_search_understands_korean_and_accented_words(client, tmp_path):
     assert korean["results"][0]["source_name"] == "korean.md"
     assert accented["results"][0]["matched"] == "lexical"
     assert accented["results"][0]["source_name"] == "letter.txt"
+
+
+def make_png() -> bytes:
+    """A noisy 266px PNG, big enough to pass the figure size floor."""
+    import random
+
+    document = pymupdf.open()
+    page = document.new_page(width=200, height=200)
+    for index in range(600):
+        x, y = (index * 37) % 200, (index * 53) % 200
+        page.draw_line(
+            (x, y), (x + 7, y + 5), color=(random.random(), 0.6, 0.4), width=1.5
+        )
+    pixmap = page.get_pixmap(dpi=96)
+    return bytes(pixmap.tobytes("png"))
+
+
+def _image_deck(path, tiny: bool = False):
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+    if tiny:
+        # A 16px solid image: below the 64px/10KB figure floor.
+        pixmap = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 16, 16), 0)
+        pixmap.set_rect(pixmap.irect, (200, 30, 30))
+        slide.shapes.add_picture(BytesIO(pixmap.tobytes("png")), 0, 0)
+    else:
+        slide.shapes.add_picture(BytesIO(make_png()), 0, 0)
+    presentation.save(path)
+
+
+def test_vision_describes_image_only_slides(client, tmp_path):
+    client, model = client
+    replace_role(
+        client, "vision", {"base_url": model.base_url, "model": "stub-vision"}
+    )
+    project = client.post("/projects", json={"name": "Vision deck"}).json()
+    _image_deck(tmp_path / "deck.pptx")
+    added = client.post(
+        f"/projects/{project['id']}/sources", json={"paths": [str(tmp_path / "deck.pptx")]}
+    ).json()["added"][0]
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+
+    detail = client.get(f"/projects/{project['id']}/sources/{added['id']}").json()
+    section = detail["sections"][0]
+
+    assert section["has_text"] == 1
+    assert "[Diagram: A diagram showing the data flow" in section["text"]
+    assert section["model"] == "stub-vision"
+    assert model.vision_calls == 1
+    # The description is searchable like any other section text.
+    hit = client.post(
+        f"/projects/{project['id']}/search", json={"query": "data flow blocks"}
+    ).json()["results"][0]
+    assert hit["source_name"] == "deck.pptx"
+
+
+def test_vision_failure_leaves_the_source_partial(client, tmp_path):
+    client, model = client
+    model.vision_fails = True
+    replace_role(
+        client, "vision", {"base_url": model.base_url, "model": "stub-vision"}
+    )
+    project = client.post("/projects", json={"name": "Vision fails"}).json()
+    _image_deck(tmp_path / "deck.pptx")
+    client.post(
+        f"/projects/{project['id']}/sources", json={"paths": [str(tmp_path / "deck.pptx")]}
+    )
+    assert wait_until_done(client, project["id"])["status"] == "partial"
+
+    source = client.get(f"/projects/{project['id']}/sources").json()["sources"][0]
+    assert "1 image description(s) failed" in (source["error"] or "")
+
+
+def test_vision_describes_each_distinct_raster_figure_once(client, tmp_path):
+    client, model = client
+    replace_role(
+        client, "vision", {"base_url": model.base_url, "model": "stub-vision"}
+    )
+    project = client.post("/projects", json={"name": "Vision pdf"}).json()
+    document = pymupdf.open()
+    png = make_png()  # one identical figure on both pages
+    for _ in range(2):
+        page = document.new_page()
+        page.insert_text((72, 60), "A page about attention.")
+        page.insert_image(pymupdf.Rect(72, 90, 320, 320), stream=png)
+    document.save(tmp_path / "figures.pdf")
+    client.post(
+        f"/projects/{project['id']}/sources",
+        json={"paths": [str(tmp_path / "figures.pdf")]},
+    )
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+
+    source = client.get(f"/projects/{project['id']}/sources").json()["sources"][0]
+    detail = client.get(f"/projects/{project['id']}/sources/{source['id']}").json()
+    sections = detail["sections"]
+
+    # Two pages, one identical figure each: one vision call, two figure lines.
+    assert model.vision_calls == 1
+    assert len(sections) == 2
+    assert all("[Figure: A diagram showing" in section["text"] for section in sections)
+    assert all(section["model"] == "stub-vision" for section in sections)
+
+
+def test_vision_ignores_tiny_logos(client, tmp_path):
+    client, model = client
+    replace_role(
+        client, "vision", {"base_url": model.base_url, "model": "stub-vision"}
+    )
+    project = client.post("/projects", json={"name": "Logo deck"}).json()
+    _image_deck(tmp_path / "deck.pptx", tiny=True)
+    client.post(
+        f"/projects/{project['id']}/sources", json={"paths": [str(tmp_path / "deck.pptx")]}
+    )
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+
+    assert model.vision_calls == 0
+    source = client.get(f"/projects/{project['id']}/sources").json()["sources"][0]
+    assert source["status"] == "indexed"
+
+
+def test_vision_retries_and_reports_the_model_error(client, tmp_path):
+    client, model = client
+    model.vision_fails = True
+    replace_role(
+        client, "vision", {"base_url": model.base_url, "model": "stub-vision"}
+    )
+    project = client.post("/projects", json={"name": "Vision retry"}).json()
+    _image_deck(tmp_path / "deck.pptx")
+    client.post(
+        f"/projects/{project['id']}/sources", json={"paths": [str(tmp_path / "deck.pptx")]}
+    )
+    assert wait_until_done(client, project["id"])["status"] == "partial"
+
+    # Both attempts hit the model before the image is given up on (FR-22).
+    assert model.vision_calls == 2
+    source = client.get(f"/projects/{project['id']}/sources").json()["sources"][0]
+    assert "1 image description(s) failed; first:" in source["error"]
+
+
+def test_vision_reuses_descriptions_after_a_reimport(client, tmp_path):
+    client, model = client
+    replace_role(
+        client, "vision", {"base_url": model.base_url, "model": "stub-vision"}
+    )
+    project = client.post("/projects", json={"name": "Vision cache"}).json()
+    _image_deck(tmp_path / "deck.pptx")
+    client.post(
+        f"/projects/{project['id']}/sources", json={"paths": [str(tmp_path / "deck.pptx")]}
+    )
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+    assert model.vision_calls == 1
+
+    # Deleting and re-adding the same deck must not describe the figure again.
+    source = client.get(f"/projects/{project['id']}/sources").json()["sources"][0]
+    client.delete(f"/projects/{project['id']}/sources/{source['id']}")
+    client.post(
+        f"/projects/{project['id']}/sources", json={"paths": [str(tmp_path / "deck.pptx")]}
+    )
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+    assert model.vision_calls == 1
+
+    detail = client.get(f"/projects/{project['id']}/sources").json()["sources"][0]
+    detail = client.get(f"/projects/{project['id']}/sources/{detail['id']}").json()
+    assert "[Diagram: A diagram showing" in detail["sections"][0]["text"]
+
+
+def test_vision_downscales_oversized_images(client, tmp_path):
+    client, model = client
+    replace_role(
+        client, "vision", {"base_url": model.base_url, "model": "stub-vision"}
+    )
+    project = client.post("/projects", json={"name": "Big figure"}).json()
+    document = pymupdf.open()
+    page = document.new_page()
+    page.insert_text((72, 40), "Oversized figure.")
+    # A 2667x2000 px figure, way above the 1024px shrink limit.
+    page.insert_image(
+        pymupdf.Rect(72, 60, 2120, 1560), stream=make_png(), keep_proportion=True
+    )
+    document.save(tmp_path / "big.pdf")
+    client.post(
+        f"/projects/{project['id']}/sources", json={"paths": [str(tmp_path / "big.pdf")]}
+    )
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+
+    import base64 as b64
+
+    data = model.last_vision_image_url.split(",", 1)[1]
+    decoded = pymupdf.open(stream=b64.b64decode(data), filetype="jpeg")
+    assert max(decoded[0].rect.width, decoded[0].rect.height) <= 1030
+
+
+def test_embed_retries_a_cancelled_model_load(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(pipeline, "_EMBED_ATTEMPTS", ((1, 0.0), (2, 0.01), (3, 0.01)))
+    client, model = client
+    model.embed_failures = 1  # first embed request fails like LM Studio did
+    project = client.post("/projects", json={"name": "Embed retry"}).json()
+    client.post(
+        f"/projects/{project['id']}/sources",
+        json={"paths": [make_pdf(tmp_path / "retry.pdf", ["Attention reduces memory."])]},
+    )
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+
+    source = client.get(f"/projects/{project['id']}/sources").json()["sources"][0]
+    assert source["status"] == "indexed"
+    assert model.embed_calls >= 2
+
+
+def test_embed_gives_up_after_three_attempts(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(pipeline, "_EMBED_ATTEMPTS", ((1, 0.0), (2, 0.01), (3, 0.01)))
+    client, model = client
+    model.embed_failures = 99
+    project = client.post("/projects", json={"name": "Embed stuck"}).json()
+    client.post(
+        f"/projects/{project['id']}/sources",
+        json={"paths": [make_pdf(tmp_path / "stuck.pdf", ["Attention reduces memory."])]},
+    )
+    assert wait_until_done(client, project["id"])["status"] == "partial"
+    assert "Failed to load model" in (
+        client.get(f"/projects/{project['id']}/sources").json()["sources"][0]["error"]
+        or ""
+    )

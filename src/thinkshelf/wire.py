@@ -20,7 +20,7 @@ SourceType = Literal[
     "other",
 ]
 Status = Literal["pending", "processing", "indexed", "partial", "failed", "missing"]
-Role = Literal["embedding", "chat"]
+Role = Literal["embedding", "chat", "vision"]
 ModelType = Literal["llm", "embedding"]
 Match = Literal["lexical", "semantic", "both", "graph"]
 
@@ -58,6 +58,7 @@ class SectionOut(TypedDict):
     text: str
     has_text: int  # sqlite stores a flag, not a bool
     image_path: str | None
+    model: str
 
 
 class SearchHit(TypedDict):

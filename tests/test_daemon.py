@@ -36,6 +36,7 @@ def test_health_reports_unconfigured_models(monkeypatch, tmp_path):
     assert body["models"] == {
         "embedding": {"configured": False, "reachable": None, "model_available": None},
         "chat": {"configured": False, "reachable": None, "model_available": None},
+        "vision": {"configured": False, "reachable": None, "model_available": None},
     }
 
 
@@ -59,11 +60,12 @@ def test_health_checks_every_role(monkeypatch, tmp_path):
         seed_roles(
             """{
               "embedding": {"base_url": "http://127.0.0.1:11434/v1", "model": "nomic-embed-text"},
-              "chat": {"base_url": "http://127.0.0.1:1234/v1", "model": "qwen2.5:14b"}
+              "chat": {"base_url": "http://127.0.0.1:1234/v1", "model": "qwen2.5:14b"},
+              "vision": {"base_url": "http://127.0.0.1:1234/v1", "model": "qwen2.5:14b"}
             }"""
         )
         body = readiness(client)
-    assert set(body["models"]) == {"embedding", "chat"}
+    assert set(body["models"]) == {"embedding", "chat", "vision"}
     assert all(info["configured"] for info in body["models"].values())
 
 

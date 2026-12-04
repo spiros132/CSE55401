@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 from typing import Any, cast
@@ -15,6 +16,18 @@ CHAT_TIMEOUT = httpx2.Timeout(180.0, connect=5.0)
 
 class LLMError(RuntimeError):
     """A model call failed in a way the user can act on."""
+
+
+def _chat_content(body: dict[str, Any], model: str) -> dict[str, Any]:
+    """The parsed JSON object inside a chat completion's message content."""
+    try:
+        content = body["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise LLMError(f"unexpected chat response shape from {model}") from exc
+    if not isinstance(content, str):
+        # A reasoning model may answer with a null message; that is a model fault, not a crash.
+        raise LLMError(f"{model} returned no text to parse as JSON")
+    return parse_json_object(content)
 
 
 def parse_json_object(content: str) -> dict[str, Any]:
@@ -73,16 +86,29 @@ class ModelClient:
                 ],
             },
         )
-        try:
-            content = body["choices"][0]["message"]["content"]
-        except (KeyError, IndexError, TypeError) as exc:
-            raise LLMError(
-                f"unexpected chat response shape from {self.role.model}"
-            ) from exc
-        if not isinstance(content, str):
-            # A reasoning model may answer with a null message; that is a model fault, not a crash.
-            raise LLMError(f"{self.role.model} returned no text to parse as JSON")
-        return parse_json_object(content)
+        return _chat_content(body, self.role.model)
+
+    def vision_json(self, system: str, image: bytes, mime: str) -> dict[str, Any]:
+        """One image plus a prompt, as an OpenAI-compatible multimodal request."""
+        url = f"data:{mime};base64,{base64.b64encode(image).decode()}"
+        body = self._post(
+            "/chat/completions",
+            {
+                "model": self.role.model,
+                "temperature": 0,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": system},
+                            {"type": "image_url", "image_url": {"url": url}},
+                        ],
+                    },
+                ],
+            },
+        )
+        return _chat_content(body, self.role.model)
 
     def close(self) -> None:
         self._http.close()

@@ -41,6 +41,8 @@ class Section:
     page_no: int | None = None
     has_text: bool = True
     image_path: str | None = None
+    # Which model produced model-made content inside the text, '' when none did (FR-21).
+    model: str = ""
 
 
 def utcnow() -> str:

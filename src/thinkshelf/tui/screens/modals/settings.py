@@ -16,7 +16,7 @@ from thinkshelf.wire import HealthOut, ProviderModel, ProvidersOut, Role, Settin
 if TYPE_CHECKING:
     from thinkshelf.tui.app import ThinkShelf
 
-ROLE_NAMES: tuple[Role, ...] = ("embedding", "chat")
+ROLE_NAMES: tuple[Role, ...] = ("embedding", "chat", "vision")
 MANUAL = "manual"
 
 
@@ -41,7 +41,7 @@ class SettingsScreen(BaseModal[None]):
 
     _info: ProvidersOut = {
         "providers": [],
-        "roles": {"embedding": [], "chat": []},
+        "roles": {"embedding": [], "chat": [], "vision": []},
     }
 
     @property
@@ -113,7 +113,7 @@ class SettingsScreen(BaseModal[None]):
             )
             return {
                 "providers": [],
-                "roles": {"embedding": [], "chat": []},
+                "roles": {"embedding": [], "chat": [], "vision": []},
             }
 
     def _show(self, info: ProvidersOut, settings: SettingsOut) -> None:

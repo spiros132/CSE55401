@@ -8,7 +8,7 @@ ThinkShelf is a local, project-based workspace for searching and discussing acad
 - Import PDF, PowerPoint (`.pptx`), Markdown, text, and DOCX files or folders.
 - Local full-text and optional vector search, with an entity-relationship graph for related material and chat context.
 - A text reader for indexed pages/slides and a project-scoped chat with saved local history.
-- Local model configuration for embeddings and chat. Only local (loopback) providers are accepted.
+- Local model configuration for embeddings, chat, and vision. Only local (loopback) providers are accepted.
 - Imported files are read-only; the index and chat history are stored under the local ThinkShelf data directory.
 
 ## Install
@@ -34,9 +34,9 @@ ThinkShelf starts its local daemon automatically. Project files, extracted text,
 3. Press `/` to search the current project. Search results wrap to the available terminal width.
 4. Press `Enter` on a result to read its extracted section. Press `o` in the reader to open the original file, or `g` on a result to see related material.
 5. Press `c` to chat about the current project. A thinking indicator shows the request is running; `Esc` cancels it and restores the question for editing. Numbered markers such as `[1]` appear inline next to the claim they support, and the matching citations sit under that answer; select one and press `Enter` to read it.
-6. Press `s` to configure the embedding and chat model roles.
+6. Press `s` to configure the embedding, chat, and vision model roles.
 
-Chat searches the active project only. Ingestion needs no LLM: sections are the extracted text (PDFs via `pymupdf4llm`, as markdown), records are built straight from them, and the related-material graph links records that share entities, with typed assertions ("Sparse Attention reduces memory") parsed locally by a small spaCy model — not an LLM — so explanations stay source-grounded. Without an embedding model, search and chat use lexical retrieval and the graph. Sources indexed before this extractor existed need a retry (`R`) to rebuild their records. Image-only slides and scanned PDFs may not have extractable text; ThinkShelf does not currently render page images in the reader.
+Chat searches the active project only. Ingestion needs no LLM for the text: sections are the extracted text (PDFs via `pymupdf4llm`, as markdown), records are built straight from them, and the related-material graph links records that share entities, with typed assertions ("Sparse Attention reduces memory") parsed locally by a small spaCy model — not an LLM — so explanations stay source-grounded. Raster images (slide pictures, embedded PDF figures) are described by the optional `vision` role if you configure one — deduplicated, with logos and icons skipped — and vector figures are left as their extracted text, which is what a reading model needs. Without an embedding model, search and chat use lexical retrieval and the graph. Sources indexed before an extractor change (or before a vision model was configured) need a retry (`R`) to rebuild their records. Image-only slides and scanned PDFs without a vision model stay textless; ThinkShelf does not render page images in the reader.
 
 ## Roadmap
 
@@ -51,7 +51,7 @@ Chat searches the active project only. Ingestion needs no LLM: sections are the 
 - [x] Refactor the chat backend a bit. Right now if the user asks a "hello", rather than the chat answering back "hello, what can I help you with?" it responds with a "The project material does not provide enough evidence to answer". It's good that the bot doesn't answer questions it doesn't know, but that one wasn't a question, but rather a greeting.
 - [x] It would be great if we could implement some type of relationship extraction. For example there is something called Multi-Class Relationship Extraction that we could use for both the search and the chat. Or we could use a Rule-Based Relationship Extraction and save it in the database where the search / bot can use it.
 - [x] The pdf extractor works well, go through the other extractors and check if they also do the same good work.
-- [ ] Would it be possible to incorporate some type of vision model to describe an image? That way if a slide / paper has an image, the vision model can describe it rather than having an empty space there.
+- [x] Would it be possible to incorporate some type of vision model to describe an image? That way if a slide / paper has an image, the vision model can describe it rather than having an empty space there.
 - [ ]
 
 ### Daemon

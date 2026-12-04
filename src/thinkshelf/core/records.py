@@ -25,6 +25,7 @@ class SectionText:
     page_no: int | None
     title: str
     text: str
+    model: str
 
 
 def load_sections(conn: sqlite3.Connection, source_id: str) -> list[SectionText]:
@@ -36,9 +37,10 @@ def load_sections(conn: sqlite3.Connection, source_id: str) -> list[SectionText]
             page_no=row["page_no"],
             title=row["title"],
             text=row["text"],
+            model=row["model"],
         )
         for row in conn.execute(
-            "SELECT id, ordinal, page_no, title, text FROM section "
+            "SELECT id, ordinal, page_no, title, text, model FROM section "
             "WHERE source_id = ? AND has_text = 1 ORDER BY ordinal",
             (source_id,),
         )
@@ -60,7 +62,9 @@ def build_records(
             "ordinal": section.ordinal,
             "text": section.text,
             "summary": summarize(section.text),
-            "model": "",
+            # The section's model provenance carries over: a vision description
+            # inside the text is the one model-made part of the record (FR-21).
+            "model": section.model,
             "prompt_version": "",
         }
         for section in load_sections(conn, source_id)

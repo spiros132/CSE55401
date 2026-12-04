@@ -23,6 +23,7 @@ PROVIDERS = (
 ROLE_TYPES: dict[Role, tuple[ModelType, ...]] = {
     "embedding": ("embedding",),
     "chat": ("llm",),
+    "vision": ("llm",),
 }
 
 
@@ -104,7 +105,17 @@ def discover(client: httpx2.Client) -> list[ProviderOut]:
 
 
 def for_role(models: list[DiscoveredModel], role: Role) -> list[DiscoveredModel]:
-    """Models a role may use: embedding models never fill a chat role, or the reverse."""
+    """Models a role may use: embedding models never fill a chat role, or the reverse.
+
+    The vision role additionally requires a reported vision capability; providers
+    that cannot report one (Ollama) leave manual entry as the way in.
+    """
+    if role == "vision":
+        return [
+            model
+            for model in models
+            if model["type"] in ROLE_TYPES[role] and model["vision"]
+        ]
     return [model for model in models if model["type"] in ROLE_TYPES[role]]
 
 

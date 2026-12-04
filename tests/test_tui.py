@@ -51,6 +51,7 @@ HEALTH: HealthOut = {
             "base_url": "http://127.0.0.1:11434/v1",
             "model": "qwen2.5:3b",
         },
+        "vision": {"configured": False, "reachable": None, "model_available": None},
     },
     "source_types": ["paper", "slide_deck", "other"],
     "extensions": [".docx", ".md", ".markdown", ".pdf", ".pptx", ".txt"],
@@ -128,6 +129,16 @@ PROVIDERS: ProvidersOut = {
                 "loaded": True,
             }
         ],
+        "vision": [
+            {
+                "provider": "LM Studio",
+                "base_url": "http://127.0.0.1:1234/v1",
+                "model": "qwen2.5-vl:7b",
+                "type": "llm",
+                "vision": True,
+                "loaded": False,
+            }
+        ],
     },
 }
 
@@ -164,7 +175,7 @@ def test_status_line_accepts_a_running_older_daemon():
 
 
 def test_summary_marks_model_count():
-    assert summary(HEALTH) == "local · models: 1/2"
+    assert summary(HEALTH) == "local · models: 1/3"
     assert summary(None) == "connecting…"
 
 

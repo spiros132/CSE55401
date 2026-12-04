@@ -19,7 +19,7 @@ def test_data_dir_is_private(monkeypatch, tmp_path):
 def test_settings_default_to_unconfigured(monkeypatch, tmp_path):
     conn = db.open_app_db(tmp_path / "app.db")
     settings = config.load_settings(conn)
-    assert settings.roles() == {"embedding": None, "chat": None}
+    assert settings.roles() == {"embedding": None, "chat": None, "vision": None}
 
 
 def test_settings_round_trip(monkeypatch, tmp_path):
@@ -67,7 +67,7 @@ def test_corrupt_model_roles_json_falls_back_to_defaults(tmp_path):
 
     settings = config.load_settings(conn)
 
-    assert settings.roles() == {"embedding": None, "chat": None}
+    assert settings.roles() == {"embedding": None, "chat": None, "vision": None}
 
 
 def test_data_dir_overrides_are_made_absolute(monkeypatch, tmp_path):

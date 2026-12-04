@@ -135,3 +135,9 @@ def test_roles_reject_the_wrong_model_type():
         "emb"
     ]
     assert [model["model"] for model in providers.for_role(models, "chat")] == ["chat"]
+    assert [model["model"] for model in providers.for_role(models, "vision")] == [
+        "chat"
+    ]
+    assert providers.for_role(
+        [{"model": "chat", "type": "llm", "vision": False, "loaded": True}], "vision"
+    ) == []
