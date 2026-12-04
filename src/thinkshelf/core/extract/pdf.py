@@ -41,7 +41,7 @@ def _title_of(text: str) -> str:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     for line in lines:
         if line.startswith("#"):
-            return line.lstrip("#").strip()[:TITLE_MAX]
+            return line.lstrip("#").strip().strip("*").strip()[:TITLE_MAX]
     return (lines[0] if lines else "")[:TITLE_MAX]
 
 

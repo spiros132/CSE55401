@@ -31,6 +31,8 @@ ThinkShelf starts its local daemon automatically. Project files, extracted text,
 
 1. Press `n` to create a project, then `Enter` to open it.
 2. Press `a` to add a file or folder. Choose its source type; copying into the project is optional.
+
+A ready-made example ships with the repository: add `samples/sample-paper.pdf` to a project and try *"What retrieval methods does ThinkShelf combine?"* or *"How are related records explained?"*. With a vision model configured, press `R` on the source to describe its Figure 1. Regenerate the sample with `uv run python samples/generate_sample.py`.
 3. Press `/` to search the current project. Search results wrap to the available terminal width.
 4. Press `Enter` on a result to read its extracted section. Press `o` in the reader to open the original file, or `g` on a result to see related material.
 5. Press `c` to chat about the current project. A thinking indicator shows the request is running; `Esc` cancels it and restores the question for editing. Numbered markers such as `[1]` appear inline next to the claim they support, and the matching citations sit under that answer; select one and press `Enter` to read it.
