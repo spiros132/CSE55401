@@ -10,13 +10,13 @@ from typing import override
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Vertical, VerticalScroll
-from textual.screen import ModalScreen
 from textual.widgets import Static
 
 from thinkshelf.wire import RecordDetail
+from thinkshelf.tui.screens.base import BaseModal
 
 
-class ReaderScreen(ModalScreen[None]):
+class ReaderScreen(BaseModal[None]):
     BINDINGS = [("escape", "close", "Close"), ("o", "open_source", "Open original")]
 
     def __init__(self, record: RecordDetail) -> None:
@@ -25,12 +25,21 @@ class ReaderScreen(ModalScreen[None]):
 
     @override
     def compose(self) -> ComposeResult:
-        location = f"p. {self.record['page_no']}" if self.record["page_no"] is not None else "section"
+        location = (
+            f"p. {self.record['page_no']}"
+            if self.record["page_no"] is not None
+            else "section"
+        )
         heading = self.record["title"] or f"{self.record['source_name']} · {location}"
         yield Vertical(
             Static(heading, id="reader-title"),
-            Static(f"{self.record['source_name']} · {location} · o open original", id="reader-meta"),
-            VerticalScroll(Static(Text(self.record["text"]), id="reader-text"), id="reader-scroll"),
+            Static(
+                f"{self.record['source_name']} · {location} · o open original",
+                id="reader-meta",
+            ),
+            VerticalScroll(
+                Static(Text(self.record["text"]), id="reader-text"), id="reader-scroll"
+            ),
             Static("esc close", id="reader-hints"),
             id="reader",
         )
