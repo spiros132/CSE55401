@@ -366,6 +366,12 @@ async def test_opening_a_project_fills_the_sources_screen():
     async with app.run_test(size=(120, 32)) as pilot:
         screen = await open_project(app, pilot)
 
+        # The topbar is one row; the table fills everything below it. A per-screen
+        # CSS scoping bug used to grow the topbar and leave half the screen empty.
+        assert screen.query_one("#topbar").size.height == 1
+        assert screen.query_one("#sources-table").region.y == 1
+        assert screen.query_one("#hints").size.height == 1
+
         table = screen.query_one("#sources-table", DataTable)
         assert table.row_count == 2
         indexed = table.get_row("s1")

@@ -50,6 +50,11 @@ class ThinkShelf(App[None]):
         text-style: none;
     }
 
+    #topbar { height: 1; }
+    #crumb { width: 1fr; text-style: bold; padding: 0 1; }
+    #scope { width: auto; color: $text-muted; padding: 0 1; }
+    #hints { height: 1; color: $text-muted; padding: 0 1; }
+
     ToastRack {
         margin-bottom: 0;
     }
