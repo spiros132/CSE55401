@@ -46,12 +46,16 @@ def _title_of(text: str) -> str:
 
 
 def _figure_lines(
-    document: pymupdf.Document, page_number: int, describe: Describer
+    document: pymupdf.Document,
+    page_number: int,
+    describe: Describer,
+    section_text: str,
 ) -> list[str]:
     """``[Figure: …]`` lines for the page's raster images; duplicates describe once.
 
     Vector figures are left as they are: their labels are already text in the
     page markdown, so a reading model can reconstruct the figure from them.
+    Relevance is judged against the page text, so captions count in its favour.
     """
     lines: list[str] = []
     try:
@@ -70,7 +74,9 @@ def _figure_lines(
         ):
             continue
         digest = hashlib.sha256(image["image"]).hexdigest()
-        if description := describe(digest, image["image"], f"image/{image['ext']}"):
+        if description := describe(
+            digest, image["image"], f"image/{image['ext']}", section_text
+        ):
             lines.append(f"[Figure: {description}]")
     return lines
 
@@ -89,7 +95,9 @@ def _extract(
         figures: list[str] = []
         section_model = ""
         if describe is not None:
-            figures = _figure_lines(document, page_number - 1, describe)
+            figures = _figure_lines(
+                document, page_number - 1, describe, text
+            )
             if figures:
                 section_model = describe.model
         if not text and not figures:

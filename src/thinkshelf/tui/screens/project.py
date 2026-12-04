@@ -96,10 +96,10 @@ class ProjectScreen(BaseScreen):
         self.sources = sources
         table = self.query_one(DataTable)
         cursor = table.cursor_row
+        health = self.app.health
         table.clear()
         for source in sources:
             label, style = STATUS.get(source["status"], (source["status"], ""))
-            health = self.app.health
             if (
                 source["status"] == "indexed"
                 and health is not None
@@ -107,6 +107,8 @@ class ProjectScreen(BaseScreen):
             ):
                 # The extractor changed since this source was indexed; R rebuilds it.
                 label, style = f"{label} · outdated", "yellow"
+            if source["note"]:
+                label = f"{label} · {source['note']}"
             table.add_row(
                 source["name"],
                 source["source_type"].replace("_", " "),

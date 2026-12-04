@@ -30,8 +30,14 @@ def _walk(shapes: Iterable[Any]) -> Iterator[Any]:
             yield shape
 
 
-def _figure_line(shape: Any, describe: Describer) -> str | None:
-    """``[Diagram: …]`` for one picture shape; tiny logos are skipped by the floor."""
+def _figure_line(
+    shape: Any, describe: Describer, section_text: str
+) -> str | None:
+    """``[Diagram: …]`` for one picture shape; tiny logos are skipped by the floor.
+
+    Relevance is judged against the slide's own text, so a stock photo that has
+    nothing to do with the slide is skipped while a real diagram is kept.
+    """
     try:
         image = shape.image
         width, height = image.size
@@ -45,7 +51,7 @@ def _figure_line(shape: Any, describe: Describer) -> str | None:
     ):
         return None
     digest = hashlib.sha256(blob).hexdigest()
-    if description := describe(digest, blob, image.content_type):
+    if description := describe(digest, blob, image.content_type, section_text):
         return f"[Diagram: {description}]"
     return None
 
@@ -63,14 +69,12 @@ def extract_pptx(path: Path, describe: Describer | None = None) -> list[Section]
         title_shape = slide.shapes.title
         explicit_title = title_shape.text.strip() if title_shape is not None else ""
         blocks: list[str] = []
-        figures: list[str] = []
+        pictures: list[Any] = []
         for shape in _walk(slide.shapes):
             if title_shape is not None and shape.shape_id == title_shape.shape_id:
                 continue
-            if describe is not None and shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
-                line = _figure_line(shape, describe)
-                if line is not None:
-                    figures.append(line)
+            if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
+                pictures.append(shape)
                 continue
             if shape.has_table:
                 for row in shape.table.rows:
@@ -84,6 +88,22 @@ def extract_pptx(path: Path, describe: Describer | None = None) -> list[Section]
             notes = slide.notes_slide.notes_text_frame.text.strip()
             if notes:
                 blocks.append(f"Speaker notes:\n{notes}")
+
+        # Figures come second, so the model sees the slide's full text and can
+        # judge whether each picture is relevant to it.
+        figures: list[str] = []
+        section_model = ""
+        if describe is not None and pictures:
+            section_text = "\n\n".join(
+                part for part in (explicit_title, *blocks) if part
+            )
+            for shape in pictures:
+                line = _figure_line(shape, describe, section_text)
+                if line is not None:
+                    figures.append(line)
+            if figures:
+                section_model = describe.model
+
         body = "\n\n".join(blocks + figures)
         title = explicit_title or next(
             (line for line in body.splitlines() if line.strip()), f"Slide {number}"
@@ -98,7 +118,7 @@ def extract_pptx(path: Path, describe: Describer | None = None) -> list[Section]
                 text=text,
                 has_text=bool(text.strip()),
                 image_path=None if text.strip() else str(path),
-                model=describe.model if figures and describe is not None else "",
+                model=section_model,
             )
         )
     return sections

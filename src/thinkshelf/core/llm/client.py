@@ -88,8 +88,10 @@ class ModelClient:
         )
         return _chat_content(body, self.role.model)
 
-    def vision_json(self, system: str, image: bytes, mime: str) -> dict[str, Any]:
-        """One image plus a prompt, as an OpenAI-compatible multimodal request."""
+    def vision_json(
+        self, system: str, user_text: str, image: bytes, mime: str
+    ) -> dict[str, Any]:
+        """One image plus text, as an OpenAI-compatible multimodal request."""
         url = f"data:{mime};base64,{base64.b64encode(image).decode()}"
         body = self._post(
             "/chat/completions",
@@ -101,7 +103,7 @@ class ModelClient:
                     {
                         "role": "user",
                         "content": [
-                            {"type": "text", "text": system},
+                            {"type": "text", "text": user_text},
                             {"type": "image_url", "image_url": {"url": url}},
                         ],
                     },

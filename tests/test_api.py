@@ -923,13 +923,13 @@ def test_lexical_search_understands_korean_and_accented_words(client, tmp_path):
     assert accented["results"][0]["source_name"] == "letter.txt"
 
 
-def make_png() -> bytes:
+def make_png(wiggles: int = 600) -> bytes:
     """A noisy 266px PNG, big enough to pass the figure size floor."""
     import random
 
     document = pymupdf.open()
     page = document.new_page(width=200, height=200)
-    for index in range(600):
+    for index in range(wiggles):
         x, y = (index * 37) % 200, (index * 53) % 200
         page.draw_line(
             (x, y), (x + 7, y + 5), color=(random.random(), 0.6, 0.4), width=1.5
@@ -1111,6 +1111,68 @@ def test_vision_downscales_oversized_images(client, tmp_path):
     data = model.last_vision_image_url.split(",", 1)[1]
     decoded = pymupdf.open(stream=b64.b64decode(data), filetype="jpeg")
     assert max(decoded[0].rect.width, decoded[0].rect.height) <= 1030
+
+
+def test_vision_skips_decoration_without_failing_the_source(client, tmp_path):
+    client, model = client
+    model.vision_skips = True
+    replace_role(
+        client, "vision", {"base_url": model.base_url, "model": "stub-vision"}
+    )
+    project = client.post("/projects", json={"name": "Joke slide"}).json()
+    _image_deck(tmp_path / "deck.pptx")
+    client.post(
+        f"/projects/{project['id']}/sources", json={"paths": [str(tmp_path / "deck.pptx")]}
+    )
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+
+    # One call to classify, no description, nothing partial, no note left.
+    assert model.vision_calls == 1
+    source = client.get(f"/projects/{project['id']}/sources").json()["sources"][0]
+    assert source["status"] == "indexed"
+    assert source["note"] == ""
+    assert source["error"] is None
+
+    # Skips are context-dependent, so a re-import asks again instead of caching.
+    client.delete(f"/projects/{project['id']}/sources/{source['id']}")
+    client.post(
+        f"/projects/{project['id']}/sources", json={"paths": [str(tmp_path / "deck.pptx")]}
+    )
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+    assert model.vision_calls == 2
+
+
+def test_vision_sends_the_section_text_and_keeps_alone_images(client, tmp_path):
+    client, model = client
+    replace_role(
+        client, "vision", {"base_url": model.base_url, "model": "stub-vision"}
+    )
+    project = client.post("/projects", json={"name": "Context check"}).json()
+    document = pymupdf.open()
+    png = make_png()
+    # Page 1: text plus figure — the model must see the page's own text.
+    first = document.new_page()
+    first.insert_text((72, 60), "A page about attention.")
+    first.insert_image(pymupdf.Rect(72, 90, 320, 320), stream=png)
+    # Page 2: a different figure, alone — no section text at all.
+    second = document.new_page()
+    second.insert_image(pymupdf.Rect(72, 90, 320, 320), stream=make_png(wiggles=601))
+    document.save(tmp_path / "context.pdf")
+    client.post(
+        f"/projects/{project['id']}/sources", json={"paths": [str(tmp_path / "context.pdf")]}
+    )
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+
+    # The first page's context carried the page text; the second had none.
+    assert "A page about attention." in model.vision_contexts[0]
+    assert model.vision_contexts[1] == "(no section text)"
+    assert model.vision_calls == 2
+    source = client.get(f"/projects/{project['id']}/sources").json()["sources"][0]
+    detail = client.get(f"/projects/{project['id']}/sources/{source['id']}").json()
+    sections = detail["sections"]
+    assert "[Figure: A diagram showing" in sections[0]["text"]
+    assert "[Figure: A diagram showing" in sections[1]["text"]
+    assert sections[1]["has_text"] == 1
 
 
 def test_embed_retries_a_cancelled_model_load(client, monkeypatch, tmp_path):

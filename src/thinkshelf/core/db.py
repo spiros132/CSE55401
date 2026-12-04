@@ -194,6 +194,11 @@ CREATE TABLE IF NOT EXISTS image_description (
 );
 """
 
+INDEX_SCHEMA_V7 = """
+-- Live import progress ("describing image 12"), cleared when the source settles.
+ALTER TABLE source ADD COLUMN note TEXT NOT NULL DEFAULT '';
+"""
+
 INDEX_MIGRATIONS: dict[int, str] = {
     1: INDEX_SCHEMA_V1,
     2: INDEX_SCHEMA_V2,
@@ -201,6 +206,7 @@ INDEX_MIGRATIONS: dict[int, str] = {
     4: INDEX_SCHEMA_V4,
     5: INDEX_SCHEMA_V5,
     6: INDEX_SCHEMA_V6,
+    7: INDEX_SCHEMA_V7,
 }
 
 

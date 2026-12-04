@@ -36,6 +36,8 @@ class StubModel:
         self.bad_smalltalk = False
         self.vision_calls = 0
         self.vision_fails = False
+        self.vision_skips = False
+        self.vision_contexts: list[str] = []
         self.embed_failures = 0
         self.last_vision_image_url = ""
         self.chat_calls = 0
@@ -52,11 +54,26 @@ class StubModel:
             prompt = body["messages"][-1]["content"]
             if isinstance(prompt, list):  # a multimodal (vision) request
                 self.vision_calls += 1
+                self.vision_contexts.append(
+                    next(part["text"] for part in prompt if part["type"] == "text")
+                )
                 self.last_vision_image_url = next(
                     part["image_url"]["url"]
                     for part in prompt
                     if part["type"] == "image_url"
                 )
+                if self.vision_skips:
+                    return {
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": json.dumps(
+                                        {"important": False, "description": ""}
+                                    )
+                                }
+                            }
+                        ]
+                    }
                 if self.vision_fails:
                     return {"choices": [{"message": {"content": "not json at all"}}]}
                 return {

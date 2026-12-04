@@ -44,6 +44,7 @@ class SourceOut(TypedDict):
     extractor_version: str
     status: Status
     error: str | None
+    note: str
     section_count: int
     imported_at: str
 

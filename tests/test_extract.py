@@ -7,7 +7,10 @@ from pptx import Presentation
 from pptx.util import Inches
 
 from thinkshelf.core.extract import extract
+from thinkshelf.core.extract.describe import Describer
 from thinkshelf.core.extract.pdf import extract_pdf
+from thinkshelf.core.llm import LLMError
+from thinkshelf.core.vision import UnimportantImage
 
 
 def make_pdf(path, pages: list[str]) -> str:
@@ -202,6 +205,43 @@ def test_pptx_extracts_text_inside_group_shapes(tmp_path):
     assert sections[0].title == "Diagram"
     assert "Query tokens select top-k keys" in sections[0].text
     assert "Kernel fuses softmax with matmul" in sections[0].text
+
+
+def test_describer_reports_progress_and_keeps_the_first_error():
+    calls: list[int] = []
+
+    def failing(digest: str, image: bytes, mime: str, section_text: str) -> str:
+        raise LLMError("model unreachable")
+
+    describer = Describer(model="stub-vision", call=failing, report=calls.append)
+
+    assert describer("a" * 64, b"image", "image/png", "some text") == ""
+    assert describer("b" * 64, b"image", "image/png", "some text") == ""
+    assert describer.failures == 2
+    assert describer.first_error == "model unreachable"
+    assert calls == [1, 2]
+
+
+def test_describer_reuses_cached_and_skipped_images():
+    attempts: list[str] = []
+
+    def describe(digest: str, image: bytes, mime: str, section_text: str) -> str:
+        attempts.append(digest[:4])
+        if digest.startswith("skip"):
+            raise UnimportantImage
+        return "A factual description long enough to be accepted."
+
+    describer = Describer(model="stub-vision", call=describe)
+
+    assert describer("skip" + "0" * 60, b"i", "image/png", "text") == ""
+    assert describer("skip" + "0" * 60, b"i", "image/png", "text") == ""
+    # A skip is not cached: relevance depends on the section text.
+    assert attempts.count("skip") == 2
+    assert describer.failures == 0
+
+    assert describer("keep" + "0" * 60, b"i", "image/png", "text").startswith("A factual")
+    assert describer("keep" + "0" * 60, b"i", "image/png", "text").startswith("A factual")
+    assert attempts.count("keep") == 1  # descriptions are cached by digest
 
 
 def test_unsupported_suffix_is_rejected(tmp_path):

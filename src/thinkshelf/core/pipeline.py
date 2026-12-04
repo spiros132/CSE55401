@@ -28,7 +28,7 @@ _EMBED_ATTEMPTS = ((1, 0.0), (2, 2.0), (3, 5.0))
 
 
 def _fail(conn: sqlite3.Connection, source_id: str, exc: Exception) -> None:
-    sources.set_source_status(conn, source_id, "failed", error=str(exc)[:500])
+    sources.set_source_status(conn, source_id, "failed", error=str(exc)[:500], note="")
 
 
 def _source(conn: sqlite3.Connection, payload: dict[str, Any]) -> SourceOut | None:
@@ -39,7 +39,9 @@ def _settle(conn: sqlite3.Connection, source: SourceOut) -> None:
     """Finish a source without hiding a worse status or error the transform step recorded (FR-9)."""
     status = source["status"]
     settled = status if status in ("partial", "failed") else "indexed"
-    sources.set_source_status(conn, source["id"], settled, error=source["error"])
+    sources.set_source_status(
+        conn, source["id"], settled, error=source["error"], note=""
+    )
 
 
 def _fail_unexpected(project_id: str, payload: dict[str, Any], exc: Exception) -> None:
@@ -55,21 +57,31 @@ def _fail_unexpected(project_id: str, payload: dict[str, Any], exc: Exception) -
         conn.close()
 
 
-def _describer(conn: sqlite3.Connection, role: ModelRole) -> Describer:
-    """A vision describer backed by the persistent per-image cache (table v6)."""
+def _describer(
+    conn: sqlite3.Connection, role: ModelRole, source_id: str
+) -> Describer:
+    """A vision describer: persistent per-image cache plus live status notes."""
     client = ModelClient(role)
     cache: dict[str, str] = {
         str(row["digest"]): str(row["description"])
         for row in conn.execute("SELECT digest, description FROM image_description")
     }
 
-    def call(digest: str, image: bytes, mime: str) -> str:
-        return vision.describe_image(client, image, mime)
+    def call(digest: str, image: bytes, mime: str, section_text: str) -> str:
+        return vision.describe_image(client, image, mime, section_text)
 
-    describer = Describer(
-        model=role.model, call=call, cache=cache, close=client.close
+    def report(count: int) -> None:
+        sources.set_source_status(
+            conn, source_id, "processing", note=f"describing image {count}"
+        )
+
+    return Describer(
+        model=role.model,
+        call=call,
+        cache=cache,
+        report=report,
+        close=client.close,
     )
-    return describer
 
 
 def run_import(project_id: str, payload: dict[str, Any]) -> None:
@@ -91,7 +103,7 @@ def run_import(project_id: str, payload: dict[str, Any]) -> None:
             )
             return
 
-        sources.set_source_status(conn, source_id, "processing")
+        sources.set_source_status(conn, source_id, "processing", note="")
         try:
             # Clear derived rows before replacing sections: deleting sections cascades
             # records, but FTS5/sqlite-vec rows do not have foreign keys to cascade.
@@ -107,7 +119,7 @@ def run_import(project_id: str, payload: dict[str, Any]) -> None:
             describer: Describer | None = None
             vision_role = load_settings(app).vision
             if vision_role is not None:
-                describer = _describer(conn, vision_role)
+                describer = _describer(conn, vision_role, source_id)
             try:
                 if describer is not None:
                     # LM Studio JIT-loads one model at a time: a vision import and an
@@ -143,10 +155,15 @@ def run_import(project_id: str, payload: dict[str, Any]) -> None:
                         f"{describer.failures} image description(s) failed; "
                         f"first: {describer.first_error}"
                     ),
+                    note="",
                 )
             else:
                 sources.set_source_status(
-                    conn, source_id, "processing", section_count=len(sections)
+                    conn,
+                    source_id,
+                    "processing",
+                    section_count=len(sections),
+                    note="",
                 )
         except Exception as exc:
             _fail(conn, source_id, exc)

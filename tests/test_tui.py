@@ -87,6 +87,7 @@ SOURCES: list[SourceOut] = [
         "extractor_version": "1",
         "status": "indexed",
         "error": None,
+        "note": "",
         "section_count": 12,
         "imported_at": "2026-11-30T10:00:00+00:00",
     },
@@ -101,6 +102,7 @@ SOURCES: list[SourceOut] = [
         "extractor_version": "1",
         "status": "failed",
         "error": "not a readable PDF\nsecond line ignored",
+        "note": "",
         "section_count": 0,
         "imported_at": "2026-11-30T10:00:00+00:00",
     },
@@ -443,6 +445,21 @@ async def test_current_extractor_version_shows_a_plain_indexed_status():
 
         table = screen.query_one("#sources-table", DataTable)
         assert str(table.get_row("s1")[2]) == "● indexed"
+
+
+async def test_source_notes_show_in_the_status_cell():
+    app = ThinkShelf(client=FakeClient(), autostart=False)
+    async with app.run_test(size=(120, 32)) as pilot:
+        screen = await open_project(app, pilot)
+        for source in screen.sources:
+            if source["status"] == "indexed":
+                source["note"] = "describing image 3"
+        screen.show(screen.sources, "No sources yet — press a to add one.")
+        await pilot.pause()
+
+        table = screen.query_one("#sources-table", DataTable)
+        assert "describing image 3" in str(table.get_row("s1")[2])
+        assert str(table.get_row("s2")[2]) == "✖ failed"
 
 
 async def test_escape_from_a_project_returns_to_the_projects_list():

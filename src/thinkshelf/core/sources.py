@@ -223,7 +223,7 @@ def retry_source(
         return None
     with db.transaction(index_conn):
         index_conn.execute(
-            "UPDATE source SET status = 'pending', error = NULL WHERE id = ?",
+            "UPDATE source SET status = 'pending', error = NULL, note = '' WHERE id = ?",
             (source_id,),
         )
     # Current sections need no second extraction: re-extracting deletes the records before the
@@ -248,13 +248,15 @@ def set_source_status(
     status: str,
     *,
     error: str | None = None,
+    note: str | None = None,
     section_count: int | None = None,
 ) -> None:
     with db.transaction(conn):
         conn.execute(
             "UPDATE source SET status = ?, error = ?, "
+            "note = COALESCE(?, note), "
             "section_count = COALESCE(?, section_count) WHERE id = ?",
-            (status, error, section_count, source_id),
+            (status, error, note, section_count, source_id),
         )
 
 
