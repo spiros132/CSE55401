@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import httpx2
 
-from thinkshelf.core.config import openai_base_url
-from thinkshelf.wire import DiscoveredModel, ModelType, ProviderOut, Role
+from thinkshelf.core.config import ModelRole, openai_base_url
+from thinkshelf.wire import DiscoveredModel, ModelProbe, ModelType, ProviderOut, Role
 
 TIMEOUT = 1.5
 
@@ -107,3 +107,54 @@ def discover(client: httpx2.Client) -> list[ProviderOut]:
 def for_role(models: list[DiscoveredModel], role: Role) -> list[DiscoveredModel]:
     """Models a role may use: embedding models never fill a chat role, or the reverse."""
     return [model for model in models if model["type"] in ROLE_TYPES[role]]
+
+
+def probe_role(role: ModelRole | None) -> ModelProbe:
+    """Report whether an endpoint answers and exposes its configured model (FR-24)."""
+    if role is None:
+        return {"configured": False, "reachable": None, "model_available": None}
+    url = role.base_url.rstrip("/") + "/models"
+    try:
+        with httpx2.Client(timeout=TIMEOUT) as client:
+            response = client.get(url)
+        if response.status_code != 200:
+            return {
+                "configured": True,
+                "reachable": False,
+                "model_available": None,
+                "base_url": role.base_url,
+                "model": role.model,
+                "error": f"/models returned HTTP {response.status_code}",
+            }
+        try:
+            models = response.json()["data"]
+            available = role.model in {
+                item["id"]
+                for item in models
+                if isinstance(item, dict) and isinstance(item.get("id"), str)
+            }
+        except (KeyError, TypeError, ValueError):
+            return {
+                "configured": True,
+                "reachable": True,
+                "model_available": None,
+                "base_url": role.base_url,
+                "model": role.model,
+                "error": "/models returned an invalid response",
+            }
+        return {
+            "configured": True,
+            "reachable": True,
+            "model_available": available,
+            "base_url": role.base_url,
+            "model": role.model,
+        }
+    except (httpx2.HTTPError, httpx2.InvalidURL) as exc:
+        return {
+            "configured": True,
+            "reachable": False,
+            "model_available": None,
+            "base_url": role.base_url,
+            "model": role.model,
+            "error": str(exc)[:160],
+        }

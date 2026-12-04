@@ -758,6 +758,7 @@ def test_changing_the_embedding_model_reembeds_every_source(client, tmp_path):
     replace_role(client, "embedding", {**embedding, "model": "stub-embed-2"})
 
     stored: tuple[Any, int] = (None, 0)
+    records = 0
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         index = db.open_index_db(project["id"])

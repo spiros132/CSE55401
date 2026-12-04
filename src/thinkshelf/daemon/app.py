@@ -34,7 +34,6 @@ from thinkshelf.wire import (
     ChatMessageOut,
     ChatMessagesOut,
     HealthOut,
-    ModelProbe,
     ProjectOut,
     ProjectsOut,
     RelatedOut,
@@ -49,57 +48,6 @@ from thinkshelf.wire import (
     SourceOut,
     SourcesOut,
 )
-
-
-async def probe_role(role: config.ModelRole | None) -> ModelProbe:
-    """Report whether an endpoint answers and exposes its configured model (FR-24)."""
-    if role is None:
-        return {"configured": False, "reachable": None, "model_available": None}
-    url = role.base_url.rstrip("/") + "/models"
-    try:
-        async with httpx2.AsyncClient(timeout=1.5) as client:
-            response = await client.get(url)
-        if response.status_code != 200:
-            return {
-                "configured": True,
-                "reachable": False,
-                "model_available": None,
-                "base_url": role.base_url,
-                "model": role.model,
-                "error": f"/models returned HTTP {response.status_code}",
-            }
-        try:
-            models = response.json()["data"]
-            available = role.model in {
-                item["id"]
-                for item in models
-                if isinstance(item, dict) and isinstance(item.get("id"), str)
-            }
-        except (KeyError, TypeError, ValueError):
-            return {
-                "configured": True,
-                "reachable": True,
-                "model_available": None,
-                "base_url": role.base_url,
-                "model": role.model,
-                "error": "/models returned an invalid response",
-            }
-        return {
-            "configured": True,
-            "reachable": True,
-            "model_available": available,
-            "base_url": role.base_url,
-            "model": role.model,
-        }
-    except (httpx2.HTTPError, httpx2.InvalidURL) as exc:
-        return {
-            "configured": True,
-            "reachable": False,
-            "model_available": None,
-            "base_url": role.base_url,
-            "model": role.model,
-            "error": str(exc)[:160],
-        }
 
 
 @contextmanager
@@ -183,7 +131,10 @@ def create_app() -> FastAPI:
         conn = app.state.conn
         settings = config.load_settings(conn)
         probes = await asyncio.gather(
-            *(probe_role(role) for role in settings.roles().values())
+            *(
+                asyncio.to_thread(providers.probe_role, role)
+                for role in settings.roles().values()
+            )
         )
         return {
             "status": "ok",

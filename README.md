@@ -46,13 +46,13 @@ Chat searches the active project only. Without an embedding model, search and ch
 
 - [ ] No need to have an extra step where an LLM summarizes the chunks of text. I believe it's better to have the chunks of text like how they are and maybe fix them up a bit. Make them into markdown for example. This way it will take much less time to add any new source.
 - [ ] Use the `pymupdf4llm` instead of the regular library to split the text into chunks.
-- [ ] When adding multiple sources at the same time, or when refreshing them at the same time, the embedding model might lag and not complete some of them.
+- [x] When adding multiple sources at the same time, or when refreshing them at the same time, the embedding model might lag and not complete some of them.
 - [ ] I don't believe there's a reason for it to be a small and a large model. It might be better to only have one model and then name them specifically for the job they are going to be doing. For example, a model for chat, a model for summaries, etc etc. (Right now the only way where we use an LLM is at the chat, so there's no reason to have multiple names)
 - [ ] 
 
 ### Daemon
 
-- [ ] Shouldn't the `probe_role` function be in the core? There's no need for it to be in the daemon, except of if we want to move similar functions there as well.
+- [x] Shouldn't the `probe_role` function be in the core? There's no need for it to be in the daemon, except of if we want to move similar functions there as well.
 - [ ] 
 
 ### TUI

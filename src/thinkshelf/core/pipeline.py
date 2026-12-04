@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,10 @@ from thinkshelf.wire import SourceOut
 IMPORT = "import_source"
 TRANSFORM = "transform_source"
 EMBED = "embed_source"
+
+# One local embedding server is the bottleneck: concurrent embed jobs race on the
+# model-changed drop/re-embed and overload the endpoint, so they run one at a time.
+_EMBED_LOCK = threading.Lock()
 
 
 def _fail(conn: sqlite3.Connection, source_id: str, exc: Exception) -> None:
@@ -168,28 +173,29 @@ def run_embed(project_id: str, payload: dict[str, Any]) -> None:
         if source is None:
             raise ValueError(f"source {source_id} no longer exists")
 
-        role = load_settings(app).embedding
-        if role is None:
+        with _EMBED_LOCK:
+            role = load_settings(app).embedding
+            if role is None:
+                _settle(conn, source)
+                return
+
+            if embed.model_changed(conn, role.model):
+                # Vectors from another model cannot be mixed in; put_settings queued every source again.
+                embed.drop_all(conn)
+            rows = [
+                {"id": row["id"], "summary": row["summary"], "text": row["text"]}
+                for row in conn.execute(
+                    "SELECT id, summary, text FROM record WHERE source_id = ? ORDER BY ordinal",
+                    (source_id,),
+                )
+            ]
+            try:
+                embed.store_embeddings(conn, ModelClient(role), rows)
+            except (LLMError, RuntimeError) as exc:
+                sources.set_source_status(conn, source_id, "partial", error=str(exc)[:500])
+                return
+
             _settle(conn, source)
-            return
-
-        if embed.model_changed(conn, role.model):
-            # Vectors from another model cannot be mixed in; put_settings queued every source again.
-            embed.drop_all(conn)
-        rows = [
-            {"id": row["id"], "summary": row["summary"], "text": row["text"]}
-            for row in conn.execute(
-                "SELECT id, summary, text FROM record WHERE source_id = ? ORDER BY ordinal",
-                (source_id,),
-            )
-        ]
-        try:
-            embed.store_embeddings(conn, ModelClient(role), rows)
-        except (LLMError, RuntimeError) as exc:
-            sources.set_source_status(conn, source_id, "partial", error=str(exc)[:500])
-            return
-
-        _settle(conn, source)
     finally:
         conn.close()
         app.close()
