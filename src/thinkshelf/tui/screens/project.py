@@ -1,4 +1,4 @@
-"""The open project's sources: list, add, retry, open, delete, polling (FR-2, FR-9)."""
+"""One open project's library: sources, add/retry/open/delete, search, chat (FR-2, FR-9)."""
 
 from __future__ import annotations
 
@@ -10,13 +10,16 @@ from typing import ClassVar, override
 from rich.text import Text
 from textual import work
 from textual.app import ComposeResult
-from textual.widgets import DataTable, Static
+from textual.containers import Vertical
+from textual.widgets import DataTable, Input, Static
 
 from thinkshelf.tui.client import DaemonError
-from thinkshelf.tui.panes.base import BasePane
+from thinkshelf.tui.screens.base import BaseScreen
+from thinkshelf.tui.screens.chat import ChatScreen
 from thinkshelf.tui.screens.dialogs import ConfirmScreen
 from thinkshelf.tui.screens.file_dialog import AddSourceRequest, AddSourceScreen
-from thinkshelf.wire import ProjectOut, SourceOut, Status
+from thinkshelf.tui.screens.results import ResultsScreen
+from thinkshelf.wire import ProjectOut, SearchHit, SourceOut, Status
 
 REFRESH_SECONDS = 2.0
 ACTIVE: set[Status] = {"pending", "processing"}
@@ -30,16 +33,14 @@ STATUS: dict[Status, tuple[str, str]] = {
     "missing": ("✖ missing", "red"),
 }
 
-EMPTY_PROJECT = "No project open — pick one on the left."
-
 
 def first_line(text: str | None, limit: int = 60) -> str:
     lines = (text or "").splitlines()
     return lines[0][:limit] if lines else ""
 
 
-class SourcesPane(BasePane):
-    """Owns one project's source rows and every action that changes them."""
+class ProjectScreen(BaseScreen):
+    """Home of one project: its sources, the search prompt and chat entry."""
 
     BINDINGS = [
         ("a", "add_sources", "Add"),
@@ -47,33 +48,43 @@ class SourcesPane(BasePane):
         ("R", "retry", "Retry"),
         ("o", "open_source", "Open"),
         ("r", "reload", "Refresh"),
+        ("slash", "search", "Search"),
+        ("c", "chat", "Chat"),
+        ("s", "settings", "Settings"),
+        ("escape", "projects", "Projects"),
     ]
     HINTS: ClassVar[str] = (
-        "a add · d remove · R retry · o open · r refresh · / search · c chat · esc projects · ? help"
+        "a add · d remove · R retry · o open · r refresh · / search · c chat · "
+        "s settings · esc projects · ? help"
     )
 
-    project: ProjectOut | None = None
-    sources: list[SourceOut] = []
+    def __init__(self, project: ProjectOut) -> None:
+        super().__init__()
+        self.project = project
+        self.sources: list[SourceOut] = []
 
     @override
     def compose(self) -> ComposeResult:
-        yield DataTable(id="sources-table", cursor_type="row", zebra_stripes=False)
-        yield Static("", id="sources-empty")
+        yield self.topbar(self.crumb())
+        with Vertical():
+            yield DataTable(id="sources-table", cursor_type="row", zebra_stripes=False)
+            yield Static("", id="sources-empty")
+        yield Input(placeholder="Search this project…", id="prompt")
+        yield self.hints_line()
 
+    @override
+    def crumb(self) -> str:
+        return f"{self.project['name']}  ›  sources"
+
+    @override
     def on_mount(self) -> None:
         table = self.query_one(DataTable)
         table.add_columns("File", "Type", "Status", "Sections", "Error")
-        self.show([], EMPTY_PROJECT)
-        self.set_interval(REFRESH_SECONDS, self._poll)
-
-    def open_project(self, project: ProjectOut | None) -> None:
-        self.project = project
-        self.sources = []
-        if project is None:
-            self.show([], EMPTY_PROJECT)
-            return
-        self.show([], "Loading…")
         self.reload()
+        self.set_interval(REFRESH_SECONDS, self._poll)
+        self.refresh_chrome()
+
+    # --- rows --------------------------------------------------------------
 
     def show(self, sources: list[SourceOut], empty: str) -> None:
         self.sources = sources
@@ -100,42 +111,59 @@ class SourcesPane(BasePane):
             return None
         return self.sources[table.cursor_row]
 
-    @override
-    def focus_first(self) -> None:
-        self.query_one(DataTable).focus()
-
     def action_reload(self) -> None:
         self.reload()
 
     @work(thread=True, exclusive=True)
     def reload(self) -> None:
-        project = self.project
-        if project is None:
-            return
         try:
-            rows = self.app.client.list_sources(project["id"])
+            rows = self.app.client.list_sources(self.project["id"])
         except DaemonError as exc:
             self.app.call_from_thread(self.app.notify, str(exc), severity="error")
             return
-        self.app.call_from_thread(self._show_rows, project["id"], rows)
+        self.app.call_from_thread(self._show_rows, rows)
 
-    def _show_rows(self, project_id: str, rows: list[SourceOut]) -> None:
-        if self.project is None or self.project["id"] != project_id:
-            return
+    def _show_rows(self, rows: list[SourceOut]) -> None:
         self.show(rows, "No sources yet — press a to add one.")
 
     def _poll(self) -> None:
-        if self.project is None or not self.display:
+        if not self.is_current:
             return
         if any(source["status"] in ACTIVE for source in self.sources):
             self.reload()
 
-    # --- actions ----------------------------------------------------------
+    # --- search ------------------------------------------------------------
+
+    def action_search(self) -> None:
+        self.query_one("#prompt", Input).focus()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id != "prompt":
+            return
+        query = event.value.strip()
+        if not query:
+            return
+        event.input.value = ""
+        self.query_one(DataTable).focus()
+        self._search(query)
+
+    @work(thread=True, exclusive=True)
+    def _search(self, query: str) -> None:
+        try:
+            response = self.app.client.search(self.project["id"], query)
+        except DaemonError as exc:
+            self.app.call_from_thread(self.app.notify, str(exc), severity="error")
+            return
+        self.app.call_from_thread(
+            self._show_results, query, response["results"]
+        )
+
+    def _show_results(self, query: str, results: list[SearchHit]) -> None:
+        self.app.push_screen(ResultsScreen(self.project, query, results))
+
+    # --- actions -----------------------------------------------------------
 
     def action_add_sources(self) -> None:
-        if self.project is None:
-            self.app.notify("Open a project first.", severity="warning")
-            return
         health = self.app.health
         source_types = health["source_types"] if health is not None else ["paper"]
         extensions = health["extensions"] if health is not None else [".pdf"]
@@ -148,13 +176,10 @@ class SourcesPane(BasePane):
 
     @work(thread=True, exclusive=True)
     def _add(self, path: str, source_type: str, copy: bool = False) -> None:
-        project = self.project
-        if project is None:
-            return
         absolute = str(Path(path).expanduser().resolve())
         try:
             result = self.app.client.add_sources(
-                project["id"], [absolute], source_type, copy
+                self.project["id"], [absolute], source_type, copy
             )
         except DaemonError as exc:
             self.app.call_from_thread(self.app.notify, str(exc), severity="error")
@@ -174,14 +199,13 @@ class SourcesPane(BasePane):
 
     def action_delete_source(self) -> None:
         source = self.selected()
-        project = self.project
-        if source is None or project is None:
+        if source is None:
             self.app.notify("Select a source to delete.", severity="warning")
             return
 
         def handle(confirmed: bool | None) -> None:
             if confirmed is True:
-                self._apply_delete(project["id"], source["id"])
+                self._apply_delete(source["id"])
 
         self.app.push_screen(
             ConfirmScreen(
@@ -193,27 +217,25 @@ class SourcesPane(BasePane):
         )
 
     @work(thread=True, exclusive=True)
-    def _apply_delete(self, project_id: str, source_id: str) -> None:
+    def _apply_delete(self, source_id: str) -> None:
         try:
-            self.app.client.delete_source(project_id, source_id)
+            self.app.client.delete_source(self.project["id"], source_id)
         except DaemonError as exc:
             self.app.call_from_thread(self.app.notify, str(exc), severity="error")
             return
         self.app.call_from_thread(self.app.notify, "source removed")
-        if self.project is not None and self.project["id"] == project_id:
-            self.app.call_from_thread(self.reload)
+        self.app.call_from_thread(self.reload)
 
     def action_retry(self) -> None:
         source = self.selected()
-        project = self.project
-        if source is None or project is None:
+        if source is None:
             return
-        self._retry(project["id"], source["id"])
+        self._retry(source["id"])
 
     @work(thread=True, exclusive=True)
-    def _retry(self, project_id: str, source_id: str) -> None:
+    def _retry(self, source_id: str) -> None:
         try:
-            self.app.client.retry_source(project_id, source_id)
+            self.app.client.retry_source(self.project["id"], source_id)
         except DaemonError as exc:
             self.app.call_from_thread(self.app.notify, str(exc), severity="error")
             return
@@ -233,8 +255,14 @@ class SourcesPane(BasePane):
         except OSError as exc:
             self.app.notify(f"could not open {path}: {exc}", severity="error")
 
-    DEFAULT_CSS = """
-    SourcesPane { height: 1fr; }
+    def action_chat(self) -> None:
+        self.app.push_screen(ChatScreen(self.project))
+
+    def action_projects(self) -> None:
+        self.app.pop_screen()
+
+    CSS = """
     #sources-table { height: 1fr; }
     #sources-empty { height: 1; color: $text-muted; padding: 0 1; }
+    #prompt { margin-top: 1; }
     """

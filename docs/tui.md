@@ -7,68 +7,73 @@ goes through the daemon over the local socket (`tests/test_boundaries.py` enforc
 
 | Layer | Files | Owns |
 |---|---|---|
-| App | `app.py` | lifecycle, daemon connection, health, boot → shell |
-| Shell | `screens/shell.py` | layout, project → pane wiring, search prompt, chrome |
-| Panes | `panes/*.py` | one feature each: rows, keys, hints, CSS, daemon calls |
-| Reader / modals | `screens/reader.py`, `screens/dialogs.py`, `screens/file_dialog.py`, `screens/help.py` | source reader and short-lived dialogs |
+| App | `app.py` | lifecycle, daemon connection, health, boot → projects screen |
+| Workspace screens | `screens/projects.py`, `screens/project.py`, `screens/results.py`, `screens/chat.py` | one stage each: rows, keys, hints, CSS, daemon calls |
+| Modals | `screens/settings.py`, `screens/reader.py`, `screens/dialogs.py`, `screens/file_dialog.py`, `screens/help.py` | model settings and short-lived dialogs |
+| Screen base | `screens/base.py` | shared chrome (topbar crumb + scope, hints line), app-wide keys (`q`, `t`, `?`), the help overlay |
 | Transport | `client.py` | sync HTTP calls, daemon start |
 | Payloads | `wire.py` | the shapes shared with the daemon |
 
-`panes/base.py` is the contract: typed `.app`, `HINTS`, `focus_first()`.
+`screens/base.py` is the contract: typed `.app`, `HINTS`, `crumb()`, `topbar()`/`hints_line()`,
+and `refresh_chrome()`.
 
-## Who owns what
+## Screens and navigation
 
-- `ProjectsPane` — project list, create, rename, delete, reload. Emits `ProjectSelected`
-  and `ProjectsChanged`.
-- `SourcesPane` — the open project, its rows, add / retry / open / delete, polling.
-- `ResultsPane` — wrapping hit entries and the previous related-results view that `esc` restores.
-- `ChatPane` — project-local conversation, inline citation markers with the matching
-  citations in the same bubble, a live thinking/cancel state, and `esc` to cancel a
-  pending question.
-- `SettingsPane` — model roles, manual fallback, remote switch.
-- `ReaderScreen` — full extracted section text and its source location.
-- `ShellScreen` — layout and things that span panes: search, chrome, theme, help, quit and pane switching.
+Screens stack; `escape` pops one level.
 
-Panes never import each other and never reach into the shell. The shell passes context in
-through a method (`sources_pane.open_project(project)`); panes emit a `Message` only when
-something workspace-level changes. Panes may push modals.
+- `ProjectsScreen` — all projects: list, create, rename, delete, reload. Enter pushes the
+  project screen for the selected project.
+- `ProjectScreen` — the open project's library: its source rows, add / retry / open /
+  delete, ingestion polling, the search prompt, and entries to chat and settings. Escape
+  returns to the projects screen.
+- `ResultsScreen` — one query's hits (or one related-material view). Enter pushes the
+  reader; `g` pushes another results screen for the related material, so escape walks back
+  through the stack.
+- `ChatScreen` — the project's conversation: history, inline citation markers, a live
+  thinking/cancel state. Escape cancels a pending ask, otherwise pops back.
+- `SettingsScreen` — a modal over whatever screen opened it: model roles, discovery,
+  manual fallback, save/check/rescan. Escape dismisses.
+
+Screens never import each other at module level except through `base.py`; navigation is
+`push_screen`/`pop_screen` only. A fresh screen instance is pushed per visit, so polling
+timers and chat state live and die with the visit.
 
 ## Keys and help
 
-A key lives on the pane that owns the action. That is why `a`, `d`, `R` and `o` do nothing
-while settings or results have focus: the source pane is not in the focused widget's
-ancestor chain. Search results wrap and use `enter` to open the full extracted record;
-`g` opens entity-related results.
+A key lives on the screen that owns the action. `a`, `d`, `R` and `o` belong to the project
+screen; `enter` and `g` belong to the results screen. `q`, `t`, `?` and `s` are app-wide on
+`BaseScreen`. Search results wrap and use `enter` to open the full extracted record.
 
-`HINTS` is the only keymap documentation. `HelpScreen` is built from the panes' `HINTS`,
-so it cannot drift from the bindings. The shell keeps only app-wide keys such as `q`, `/`,
-`c` (chat), `s`, `t`, `?`, `esc`, and `g` for graph-related results.
+`HINTS` is the only keymap documentation. `HelpScreen` is built from the screens' `HINTS`,
+so it cannot drift from the bindings.
 
 ## Threading
 
 The client is synchronous. Any daemon call runs in `@work(thread=True, exclusive=True)` on
-the pane; UI changes come back through `app.call_from_thread`. `exclusive=True` cancels a
-pane's own older worker (a stale reload, for example) without touching other panes. Chat
-answers are the exception: a cancelled ask and its replacement may overlap, so each ask
-carries a request id and only the current one may update the transcript.
+the screen; UI changes come back through `app.call_from_thread`. `exclusive=True` cancels a
+screen's own older worker (a stale reload, for example) without touching other screens.
+Search results are fetched by the project screen and handed to `ResultsScreen`, which
+renders synchronously. Chat answers are the exception: a cancelled ask and its replacement
+may overlap, so each ask carries a request id and only the current one may update the
+transcript.
 
-`App.set_health` is the single writer for health. Panes call it after a check or a save so
-the `local` / `REMOTE` badge (FR-24) follows the setting without a restart. Chat requests
-are project-scoped; the daemon retrieves evidence before model generation and stores
-messages in the local app database with their citations and model name. Before generation it
-also attaches the evidence records' extracted entities and relationships, so answers can
-connect facts across sources without losing record provenance. `esc` during an answer posts
-a cancel flag first, so the daemon drops that turn instead of saving it.
+`App.set_health` is the single writer for health. The settings modal calls it after a check
+or a save, and it refreshes the current screen's scope line (FR-24) without a restart.
+Chat requests are project-scoped; the daemon retrieves evidence before model generation
+and stores messages in the local app database with their citations and model name. Before
+generation it also attaches the evidence records' extracted entities and relationships, so
+answers can connect facts across sources without losing record provenance. `esc` during an
+answer posts a cancel flag first, so the daemon drops that turn instead of saving it.
 
 ## Adding a feature
 
-- **New pane:** subclass `BasePane`, implement `compose`, `focus_first`, `HINTS` and
-  `DEFAULT_CSS`, add it to the shell's `ContentSwitcher` and `_set_pane`. If it needs the
-  open project, add a method for the shell to call.
-- **New action:** put it in that pane's `BINDINGS`, not in the shell. Add the key to
+- **New screen:** subclass `BaseScreen`, implement `compose` (start with
+  `self.topbar(self.crumb())`, end with `self.hints_line()`), `HINTS` and CSS. Push it from
+  the screen that leads to it; `escape` pops back.
+- **New action:** put it in that screen's `BINDINGS`, not in the base. Add the key to
   `HINTS`; help updates itself.
-- **New modal:** `ModalScreen[T]` with a typed dismiss value, pushed by the pane with a
-  callback that applies the result.
+- **New modal:** `ModalScreen[T]` with a typed dismiss value, pushed with a callback that
+  applies the result — `dialogs.py` and `file_dialog.py` are the templates.
 
 ## Tests
 

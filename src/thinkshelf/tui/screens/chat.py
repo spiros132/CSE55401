@@ -18,7 +18,7 @@ from textual.timer import Timer
 from textual.widgets import Input, ListItem, ListView, Static
 
 from thinkshelf.tui.client import DaemonError
-from thinkshelf.tui.panes.base import BasePane
+from thinkshelf.tui.screens.base import BaseScreen
 from thinkshelf.tui.screens.reader import ReaderScreen
 from thinkshelf.wire import ChatCitation, ChatMessageOut, ProjectOut, RecordDetail
 
@@ -46,67 +46,51 @@ class CitationItem(ListItem):
         self.citation = citation
 
 
-class ChatPane(BasePane):
-    HINTS: ClassVar[str] = "enter ask · esc cancel/back · tab citations · ? help"
-    BINDINGS = [("escape", "cancel", "Cancel request")]
+class ChatScreen(BaseScreen):
+    """One project's conversation; ``esc`` cancels a running ask, else pops back."""
 
-    project: ProjectOut | None = None
-    _active_request: str | None = None
-    _pending_row: Horizontal | None = None
-    _pending_question: str = ""
-    _thinking_row: Horizontal | None = None
-    _thinking_status: Static | None = None
-    _thinking_timer: Timer | None = None
-    _thinking_started: float = 0.0
-    _thinking_ticks: int = 0
+    BINDINGS = [("escape", "escape", "Cancel or back")]
+    HINTS: ClassVar[str] = "enter ask · esc cancel/back · tab citations · ? help"
+
+    def __init__(self, project: ProjectOut) -> None:
+        super().__init__()
+        self.project = project
+        self._active_request: str | None = None
+        self._pending_row: Horizontal | None = None
+        self._pending_question: str = ""
+        self._thinking_row: Horizontal | None = None
+        self._thinking_status: Static | None = None
+        self._thinking_timer: Timer | None = None
+        self._thinking_started: float = 0.0
+        self._thinking_ticks: int = 0
 
     @override
     def compose(self) -> ComposeResult:
-        yield VerticalScroll(
-            Vertical(id="chat-messages"),
-            Static("", id="chat-empty"),
-            id="chat-log",
-        )
-        yield Input(placeholder=PLACEHOLDER, id="chat-input")
+        yield self.topbar(self.crumb())
+        with Vertical():
+            yield VerticalScroll(
+                Vertical(id="chat-messages"),
+                Static("", id="chat-empty"),
+                id="chat-log",
+            )
+            yield Input(placeholder=PLACEHOLDER, id="chat-input")
+        yield self.hints_line()
 
+    @override
+    def crumb(self) -> str:
+        return f"{self.project['name']}  ›  chat"
+
+    @override
     def on_mount(self) -> None:
-        self.query_one("#chat-empty", Static).update(
-            "Open a project to start a local, cited chat."
-        )
-
-    def open_project(self, project: ProjectOut | None) -> None:
-        if self._active_request is not None and self.project is not None:
-            self._start_thread(self._cancel_remote, self.project["id"], self._active_request)
-        self._reset_request()
-        self.project = project
-        self.query_one("#chat-messages", Vertical).remove_children()
-        empty = self.query_one("#chat-empty", Static)
-        empty.display = True
-        input_widget = self.query_one("#chat-input", Input)
-        input_widget.value = ""
-        input_widget.disabled = True
-        if project is None:
-            empty.update("Open a project to start a local, cited chat.")
-        else:
-            empty.update("Loading chat history…")
-            self._load_history(project["id"])
-
-    @override
-    def focus_first(self) -> None:
-        self.query_one("#chat-input", Input).focus()
-
-    @override
-    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
-        if action == "cancel":
-            return self._active_request is not None
-        return True
+        self.query_one("#chat-empty", Static).update("Loading chat history…")
+        self._load_history(self.project["id"])
+        self.refresh_chrome()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id != "chat-input" or self._active_request is not None:
             return
         question = event.value.strip()
-        project = self.project
-        if not question or project is None:
+        if not question:
             return
         event.input.value = ""
         request_id = uuid4().hex
@@ -114,7 +98,7 @@ class ChatPane(BasePane):
         self._pending_question = question
         self._pending_row = self._add_message("user", "You", question)
         self._show_thinking()
-        self._start_thread(self._ask, request_id, project["id"], question)
+        self._start_thread(self._ask, request_id, self.project["id"], question)
 
     @work(thread=True, exclusive=True)
     def _load_history(self, project_id: str) -> None:
@@ -126,20 +110,21 @@ class ChatPane(BasePane):
         self.app.call_from_thread(self._show_history, project_id, messages)
 
     def _history_failed(self, project_id: str, message: str) -> None:
-        if self.project is not None and self.project["id"] == project_id:
-            input_widget = self.query_one("#chat-input", Input)
-            input_widget.disabled = False
-            if self.display:
-                input_widget.focus()
-            self._add_message("assistant", "Chat error", message)
-            self.app.notify(message, severity="error")
-
-    def _show_history(self, project_id: str, messages: list[ChatMessageOut]) -> None:
-        if self.project is None or self.project["id"] != project_id:
+        if self.project["id"] != project_id or not self.is_running:
             return
         input_widget = self.query_one("#chat-input", Input)
         input_widget.disabled = False
-        if self.display:
+        if self.app.screen is self:
+            input_widget.focus()
+        self._add_message("assistant", "Chat error", message)
+        self.app.notify(message, severity="error")
+
+    def _show_history(self, project_id: str, messages: list[ChatMessageOut]) -> None:
+        if self.project["id"] != project_id or not self.is_running:
+            return
+        input_widget = self.query_one("#chat-input", Input)
+        input_widget.disabled = False
+        if self.app.screen is self:
             input_widget.focus()
         self.query_one("#chat-messages", Vertical).remove_children()
         empty = self.query_one("#chat-empty", Static)
@@ -177,21 +162,17 @@ class ChatPane(BasePane):
             pass  # the app closed while the request was in flight
 
     def _is_current(self, request_id: str, project_id: str) -> bool:
-        return (
-            self._active_request == request_id
-            and self.project is not None
-            and self.project["id"] == project_id
-        )
+        return self._active_request == request_id and self.project["id"] == project_id
 
     def _ask_failed(self, request_id: str, project_id: str, message: str) -> None:
-        if not self._is_current(request_id, project_id):
+        if not self._is_current(request_id, project_id) or not self.is_running:
             return
         self._finish_request()
         self._add_message("assistant", "Chat error", message)
         self.app.notify(message, severity="error")
 
     def _show_answer(self, request_id: str, project_id: str, message: ChatMessageOut) -> None:
-        if not self._is_current(request_id, project_id):
+        if not self._is_current(request_id, project_id) or not self.is_running:
             return
         self._finish_request()
         title = (
@@ -201,20 +182,20 @@ class ChatPane(BasePane):
         )
         self._add_message("assistant", title, message["content"], message["citations"])
 
-    def action_cancel(self) -> None:
+    def action_escape(self) -> None:
         request_id = self._active_request
-        if request_id is None:
-            return
-        question = self._pending_question
-        pending = self._pending_row
-        self._reset_request()
-        if pending is not None:
-            pending.remove()
-        input_widget = self.query_one("#chat-input", Input)
-        input_widget.value = question
-        input_widget.focus()
-        if self.project is not None:
+        if request_id is not None:
+            question = self._pending_question
+            pending = self._pending_row
+            self._reset_request()
+            if pending is not None:
+                pending.remove()
+            input_widget = self.query_one("#chat-input", Input)
+            input_widget.value = question
+            input_widget.focus()
             self._start_thread(self._cancel_remote, self.project["id"], request_id)
+            return
+        self.app.pop_screen()
 
     def _cancel_remote(self, project_id: str, request_id: str) -> None:
         try:
@@ -231,7 +212,7 @@ class ChatPane(BasePane):
 
     def _finish_request(self) -> None:
         self._reset_request()
-        if self.display:
+        if self.is_running and self.app.screen is self:
             self.query_one("#chat-input", Input).focus()
 
     def _show_thinking(self) -> None:
@@ -301,9 +282,8 @@ class ChatPane(BasePane):
         if not event.list_view.has_class("chat-citations"):
             return
         item = event.item
-        project = self.project
-        if project is not None and isinstance(item, CitationItem):
-            self._get_record(project["id"], item.citation["record_id"])
+        if isinstance(item, CitationItem):
+            self._get_record(self.project["id"], item.citation["record_id"])
 
     @work(thread=True, exclusive=True)
     def _get_record(self, project_id: str, record_id: int) -> None:
@@ -315,11 +295,10 @@ class ChatPane(BasePane):
         self.app.call_from_thread(self._show_record, project_id, record)
 
     def _show_record(self, project_id: str, record: RecordDetail) -> None:
-        if self.project is not None and self.project["id"] == project_id:
+        if self.project["id"] == project_id:
             self.app.push_screen(ReaderScreen(record))
 
-    DEFAULT_CSS = """
-    ChatPane { height: 1fr; }
+    CSS = """
     #chat-log { height: 1fr; padding: 0 2 0 1; background: transparent; }
     #chat-messages { height: auto; width: 1fr; }
     .chat-row { height: auto; width: 1fr; margin-bottom: 1; }

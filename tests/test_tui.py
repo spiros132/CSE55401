@@ -9,13 +9,15 @@ from textual.widgets import Checkbox, DataTable, Input, Label, ListView, Select,
 
 from thinkshelf.tui.app import ThinkShelf
 from thinkshelf.tui.client import DaemonError
-from thinkshelf.tui.panes.chat import ChatPane, answer_text
-from thinkshelf.tui.panes.settings import MANUAL
+from thinkshelf.tui.screens.chat import ChatScreen, answer_text
 from thinkshelf.tui.screens.dialogs import ConfirmScreen
 from thinkshelf.tui.screens.file_dialog import AddSourceRequest, AddSourceScreen, SourceTree
 from thinkshelf.tui.screens.help import HelpScreen
+from thinkshelf.tui.screens.project import ProjectScreen
+from thinkshelf.tui.screens.projects import ProjectsScreen
 from thinkshelf.tui.screens.reader import ReaderScreen
-from thinkshelf.tui.screens.shell import ShellScreen
+from thinkshelf.tui.screens.results import ResultsScreen
+from thinkshelf.tui.screens.settings import MANUAL, SettingsScreen
 from thinkshelf.tui.widgets.status import status_line, summary
 from thinkshelf.wire import (
     AddSourcesOut,
@@ -302,13 +304,13 @@ class FakeClient:
         self.closed = True
 
 
-async def open_shell(app: ThinkShelf, pilot: Pilot[None]) -> ShellScreen:
+async def open_projects(app: ThinkShelf, pilot: Pilot[None]) -> ProjectsScreen:
     for _ in range(60):
         await pilot.pause(0.05)
-        if app.health and isinstance(app.screen, ShellScreen):
+        if app.health and isinstance(app.screen, ProjectsScreen):
             break
     screen = app.screen
-    assert isinstance(screen, ShellScreen)
+    assert isinstance(screen, ProjectsScreen)
     for _ in range(60):
         await pilot.pause(0.05)
         if screen.query_one("#projects", ListView).children:
@@ -316,19 +318,36 @@ async def open_shell(app: ThinkShelf, pilot: Pilot[None]) -> ShellScreen:
     return screen
 
 
-async def open_project(app: ThinkShelf, pilot: Pilot[None], screen: ShellScreen) -> None:
+async def open_project(app: ThinkShelf, pilot: Pilot[None]) -> ProjectScreen:
+    await open_projects(app, pilot)
     await pilot.press("enter")
     for _ in range(60):
         await pilot.pause(0.05)
-        if screen.query_one("#sources-table", DataTable).row_count:
+        if (screen := on_project(app)) is not None and screen.query_one(
+            "#sources-table", DataTable
+        ).row_count:
             break
+    assert isinstance(app.screen, ProjectScreen)
+    return app.screen
 
 
-async def test_shell_lands_on_the_project_list():
+def on_project(app: ThinkShelf) -> ProjectScreen | None:
+    """The open project screen, or None while any other screen is on top."""
+    screen = app.screen
+    return screen if isinstance(screen, ProjectScreen) else None
+
+
+def on_results(app: ThinkShelf) -> ResultsScreen | None:
+    """The results screen on top of the stack, or None."""
+    screen = app.screen
+    return screen if isinstance(screen, ResultsScreen) else None
+
+
+async def test_projects_screen_lands_on_the_project_list():
     client = FakeClient()
     app = ThinkShelf(client=client, autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
-        screen = await open_shell(app, pilot)
+        screen = await open_projects(app, pilot)
 
         view = screen.query_one("#projects", ListView)
         assert [item.query_one(Label).content for item in view.children] == [
@@ -336,19 +355,16 @@ async def test_shell_lands_on_the_project_list():
             "Kernel fusion",
         ]
         assert view.index == 0
-        assert screen.query_one("#sources").size.width > 0
-        assert screen.query_one("#projects-title").styles.padding.left == 1
         assert screen.query_one("#projects > ListItem").styles.padding.right == 1
         assert screen.query_one("#hints", Static).styles.padding.left == 1
-        assert screen.query_one("#main").styles.padding.right == 1
+        assert "Projects" in str(screen.query_one("#crumb", Static).content)
     assert client.closed
 
 
-async def test_opening_a_project_fills_the_sources_pane():
+async def test_opening_a_project_fills_the_sources_screen():
     app = ThinkShelf(client=FakeClient(), autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
-        screen = await open_shell(app, pilot)
-        await open_project(app, pilot, screen)
+        screen = await open_project(app, pilot)
 
         table = screen.query_one("#sources-table", DataTable)
         assert table.row_count == 2
@@ -362,6 +378,16 @@ async def test_opening_a_project_fills_the_sources_pane():
         assert screen.query_one("#sources-empty", Static).styles.padding.left == 1
 
 
+async def test_escape_from_a_project_returns_to_the_projects_list():
+    app = ThinkShelf(client=FakeClient(), autostart=False)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await open_project(app, pilot)
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, ProjectsScreen)
+
+
 async def test_empty_project_is_not_polled_repeatedly():
     class EmptySources(FakeClient):
         @override
@@ -372,71 +398,65 @@ async def test_empty_project_is_not_polled_repeatedly():
     client = EmptySources()
     app = ThinkShelf(client=client, autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
-        screen = await open_shell(app, pilot)
-        await pilot.press("enter")
-        for _ in range(60):
-            await pilot.pause(0.05)
-            if client.source_list_calls:
-                break
+        screen = await open_project(app, pilot)
         calls = client.source_list_calls
 
-        screen.sources_pane._poll()
+        screen._poll()
         await pilot.pause(0.1)
 
         assert calls == 1
         assert client.source_list_calls == calls
 
 
-async def test_search_prompt_pushes_results_into_the_same_screen():
+async def test_search_prompt_pushes_a_results_screen():
 
     app = ThinkShelf(client=FakeClient(), autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
-        screen = await open_shell(app, pilot)
-        await open_project(app, pilot, screen)
+        await open_project(app, pilot)
 
         await pilot.press("/")
-        assert screen.query_one("#prompt", Input).size.height == 1
-        assert "enter run" in str(screen.query_one("#hints", Static).content)
+        assert app.screen.query_one("#prompt", Input).size.height == 1
+        assert "enter run" in str(app.screen.query_one("#hints", Static).content)
         await pilot.press(*"attention", "enter")
-        results = screen.query_one("#results-list", ListView)
         for _ in range(60):
             await pilot.pause(0.05)
-            if results.children:
+            results = on_results(app)
+            if results is not None and results.query_one(
+                "#results-list", ListView
+            ).children:
                 break
 
-        row = screen.query_one("#result-1")
+        results = app.screen
+        assert isinstance(results, ResultsScreen)
+        row = results.query_one("#result-1")
         assert "paper.pdf · p. 4" in str(row.query_one(".result-meta", Static).content)
         assert "attention" in str(row.query_one(".result-excerpt", Static).content)
-        assert "results “attention”" in str(screen.query_one("#crumb", Static).content)
+        assert "attention" in str(results.query_one("#crumb", Static).content)
 
         await pilot.press("escape")
         await pilot.pause()
-        assert screen.query_one("#sources-table", DataTable).row_count == 2
+        assert isinstance(app.screen, ProjectScreen)
+        assert app.screen.query_one("#sources-table", DataTable).row_count == 2
 
 
-async def test_searching_again_replaces_the_results_without_crashing():
+async def test_searching_twice_opens_two_results_screens_without_crashing():
     app = ThinkShelf(client=FakeClient(), autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
-        screen = await open_shell(app, pilot)
-        await open_project(app, pilot, screen)
+        await open_project(app, pilot)
 
-        await pilot.press("/", *"attention", "enter")
-        results = screen.query_one("#results-list", ListView)
-        for _ in range(60):
-            await pilot.pause(0.05)
-            if results.children:
-                break
-
-        await pilot.press("/", *"attention", "enter")
-        for _ in range(60):
-            await pilot.pause(0.05)
-            if len(results.children) == 1:
-                break
-
-        # Re-appending result-N ids while the previous rows were still pending
-        # removal used to crash with DuplicateIds.
-        assert len(results.children) == 1
-        assert screen.query_one("#result-1")
+        for _round in range(2):
+            await pilot.press("/", *"attention", "enter")
+            for _ in range(60):
+                await pilot.pause(0.05)
+                results = on_results(app)
+                if results is not None and results.query_one(
+                    "#results-list", ListView
+                ).children:
+                    break
+            assert len(app.screen.query_one("#results-list", ListView).children) == 1
+            await pilot.press("escape")
+            await pilot.pause()
+            assert isinstance(app.screen, ProjectScreen)
 
 
 async def test_search_result_excerpt_wraps_instead_of_scrolling_horizontally():
@@ -455,27 +475,28 @@ async def test_search_result_excerpt_wraps_instead_of_scrolling_horizontally():
 
     app = ThinkShelf(client=LongExcerptClient(), autostart=False)
     async with app.run_test(size=(72, 32)) as pilot:
-        screen = await open_shell(app, pilot)
-        await open_project(app, pilot, screen)
+        await open_project(app, pilot)
         await pilot.press("/", *"attention", "enter")
 
-        results = screen.query_one("#results-list", ListView)
         for _ in range(60):
             await pilot.pause(0.05)
-            if results.children:
+            results = on_results(app)
+            if results is not None and results.query_one(
+                "#results-list", ListView
+            ).children:
                 break
 
-        excerpt = screen.query_one("#result-1 .result-excerpt", Static)
+        results = app.screen
+        excerpt = results.query_one("#result-1 .result-excerpt", Static)
         assert excerpt.size.height > 1
-        assert results.max_scroll_x == 0
+        assert results.query_one("#results-list", ListView).max_scroll_x == 0
 
 
 async def test_d_removes_the_selected_source_after_confirmation():
     client = FakeClient()
     app = ThinkShelf(client=client, autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
-        screen = await open_shell(app, pilot)
-        await open_project(app, pilot, screen)
+        screen = await open_project(app, pilot)
 
         await pilot.press("d")
         await pilot.pause()
@@ -494,14 +515,14 @@ async def test_d_removes_the_selected_source_after_confirmation():
     assert client.closed
 
 
-async def test_source_keys_do_nothing_while_settings_has_focus():
+async def test_source_keys_do_nothing_while_settings_is_open():
     client = FakeClient()
     app = ThinkShelf(client=client, autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
-        screen = await open_shell(app, pilot)
-        await open_project(app, pilot, screen)
+        await open_project(app, pilot)
         await pilot.press("s")
         await pilot.pause(0.2)
+        assert isinstance(app.screen, SettingsScreen)
 
         await pilot.press("a")
         await pilot.pause()
@@ -517,13 +538,14 @@ async def test_d_does_not_delete_a_source_from_results():
     client = FakeClient()
     app = ThinkShelf(client=client, autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
-        screen = await open_shell(app, pilot)
-        await open_project(app, pilot, screen)
+        await open_project(app, pilot)
         await pilot.press("/", *"attention", "enter")
-        results = screen.query_one("#results-list", ListView)
         for _ in range(60):
             await pilot.pause(0.05)
-            if results.children:
+            results = on_results(app)
+            if results is not None and results.query_one(
+                "#results-list", ListView
+            ).children:
                 break
 
         await pilot.press("d")
@@ -533,10 +555,10 @@ async def test_d_does_not_delete_a_source_from_results():
         assert client.deleted == []
 
 
-async def test_help_is_built_from_the_pane_hints():
+async def test_help_is_built_from_the_screen_hints():
     app = ThinkShelf(client=FakeClient(), autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
-        await open_shell(app, pilot)
+        await open_projects(app, pilot)
 
         await pilot.press("question_mark")
         await pilot.pause()
@@ -553,7 +575,7 @@ async def test_help_is_built_from_the_pane_hints():
 async def test_toasts_are_compact():
     app = ThinkShelf(client=FakeClient(), autostart=False)
     async with app.run_test(size=(120, 32), notifications=True) as pilot:
-        await open_shell(app, pilot)
+        await open_projects(app, pilot)
 
         app.notify("Saved")
         await pilot.pause(0.2)
@@ -568,7 +590,7 @@ async def test_file_dialog_lists_only_supported_files_and_adds_with_copy(tmp_pat
     (tmp_path / "notes.txt").write_text("not a source")
     app = ThinkShelf(client=FakeClient(), autostart=False)
     async with app.run_test(size=(120, 40)) as pilot:
-        await open_shell(app, pilot)
+        await open_projects(app, pilot)
         results: list[AddSourceRequest | None] = []
         app.push_screen(
             AddSourceScreen(["paper"], [".pdf"], root=tmp_path),
@@ -597,7 +619,7 @@ async def test_file_dialog_lists_only_supported_files_and_adds_with_copy(tmp_pat
 async def test_file_dialog_escape_adds_nothing(tmp_path):
     app = ThinkShelf(client=FakeClient(), autostart=False)
     async with app.run_test(size=(120, 40)) as pilot:
-        await open_shell(app, pilot)
+        await open_projects(app, pilot)
         results: list[AddSourceRequest | None] = []
         app.push_screen(
             AddSourceScreen(["paper"], [".pdf"], root=tmp_path),
@@ -614,7 +636,7 @@ async def test_file_dialog_escape_adds_nothing(tmp_path):
 async def test_file_dialog_does_not_add_the_root_folder(tmp_path):
     app = ThinkShelf(client=FakeClient(), autostart=False)
     async with app.run_test(size=(120, 40)) as pilot:
-        await open_shell(app, pilot)
+        await open_projects(app, pilot)
         results: list[AddSourceRequest | None] = []
         app.push_screen(
             AddSourceScreen(["paper"], [".pdf"], root=tmp_path),
@@ -631,8 +653,7 @@ async def test_file_dialog_does_not_add_the_root_folder(tmp_path):
 async def test_a_opens_the_file_dialog():
     app = ThinkShelf(client=FakeClient(), autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
-        screen = await open_shell(app, pilot)
-        await open_project(app, pilot, screen)
+        await open_project(app, pilot)
 
         await pilot.press("a")
         await pilot.pause()
@@ -655,10 +676,10 @@ async def test_chat_transport_failure_does_not_crash_the_tui():
 
     app = ThinkShelf(client=FailingChat(), autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
-        screen = await open_shell(app, pilot)
-        await open_project(app, pilot, screen)
+        await open_project(app, pilot)
         await pilot.press("c")
-        chat = screen.query_one(ChatPane)
+        chat = app.screen
+        assert isinstance(chat, ChatScreen)
         for _ in range(60):
             await pilot.pause(0.05)
             if not chat.query_one("#chat-input", Input).disabled:
@@ -670,7 +691,7 @@ async def test_chat_transport_failure_does_not_crash_the_tui():
             if not chat.query_one("#chat-input", Input).disabled:
                 break
 
-        assert isinstance(app.screen, ShellScreen)
+        assert isinstance(app.screen, ChatScreen)
         assert len(app._notifications) > 0
 
 
@@ -695,10 +716,10 @@ async def test_chat_shows_thinking_and_cancel_restores_the_question():
     client = SlowChat()
     app = ThinkShelf(client=client, autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
-        screen = await open_shell(app, pilot)
-        await open_project(app, pilot, screen)
+        await open_project(app, pilot)
         await pilot.press("c")
-        chat = screen.query_one(ChatPane)
+        chat = app.screen
+        assert isinstance(chat, ChatScreen)
         for _ in range(60):
             await pilot.pause(0.05)
             if not chat.query_one("#chat-input", Input).disabled:
@@ -728,12 +749,11 @@ async def test_project_chat_uses_history_and_opens_citations():
     client = FakeClient()
     app = ThinkShelf(client=client, autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
-        screen = await open_shell(app, pilot)
-        await open_project(app, pilot, screen)
+        await open_project(app, pilot)
 
         await pilot.press("c")
-        chat = screen.query_one(ChatPane)
-        assert screen.current_pane == "chat"
+        chat = app.screen
+        assert isinstance(chat, ChatScreen)
         for _ in range(60):
             await pilot.pause(0.05)
             if not chat.query_one("#chat-input", Input).disabled:
@@ -741,7 +761,8 @@ async def test_project_chat_uses_history_and_opens_citations():
         await pilot.press(*"explain concept", "enter")
         for _ in range(60):
             await pilot.pause(0.05)
-            if client.chat_questions and chat.query(".chat-citations"):
+            # Citations only appear once the answer is back, so they imply the ask ran.
+            if chat.query(".chat-citations"):
                 break
 
         assert client.chat_questions == [("p1", "explain concept")]
@@ -775,14 +796,16 @@ async def test_project_chat_uses_history_and_opens_citations():
 async def test_enter_on_a_search_result_opens_its_reader():
     app = ThinkShelf(client=FakeClient(), autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
-        screen = await open_shell(app, pilot)
-        await open_project(app, pilot, screen)
+        await open_project(app, pilot)
         await pilot.press("/", *"attention", "enter")
-        results = screen.query_one("#results-list", ListView)
         for _ in range(60):
             await pilot.pause(0.05)
-            if results.children:
+            results = on_results(app)
+            if results is not None and results.query_one(
+                "#results-list", ListView
+            ).children:
                 break
+        assert isinstance(app.screen, ResultsScreen)
 
         await pilot.press("enter")
         for _ in range(60):
@@ -796,36 +819,41 @@ async def test_enter_on_a_search_result_opens_its_reader():
         assert "paper.pdf · p. 4" in str(app.screen.query_one("#reader-meta", Static).content)
 
 
-async def test_g_on_a_search_result_shows_related_material_and_escape_restores():
+async def test_g_on_a_search_result_pushes_related_material_and_escape_pops_back():
     app = ThinkShelf(client=FakeClient(), autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
-        screen = await open_shell(app, pilot)
-        await open_project(app, pilot, screen)
+        await open_project(app, pilot)
         await pilot.press("/", *"attention", "enter")
-        results = screen.query_one("#results-list", ListView)
         for _ in range(60):
             await pilot.pause(0.05)
-            if results.children:
+            results = on_results(app)
+            if results is not None and results.query_one(
+                "#results-list", ListView
+            ).children:
                 break
+        first = app.screen
+        assert isinstance(first, ResultsScreen)
 
         await pilot.press("g")
         for _ in range(60):
             await pilot.pause(0.05)
-            if len(results.children) == 1 and "related material" in str(
-                screen.query_one("#crumb", Static).content
-            ):
+            if on_results(app) is not first:
                 break
+        related = app.screen
+        assert isinstance(related, ResultsScreen)
+        assert "related material" in str(related.query_one("#crumb", Static).content)
 
-        row = screen.query_one("#result-2")
+        row = related.query_one("#result-2")
         assert "notes.pdf" in str(row.query_one(".result-meta", Static).content)
         assert "graph" in str(row.query_one(".result-meta", Static).content)
         assert "shares entities" in str(row.query_one(".result-excerpt", Static).content)
 
         await pilot.press("escape")
         await pilot.pause()
-        assert "results “attention”" in str(screen.query_one("#crumb", Static).content)
+        assert app.screen is first
+        assert "attention" in str(first.query_one("#crumb", Static).content)
         assert "paper.pdf" in str(
-            screen.query_one("#result-1").query_one(".result-meta", Static).content
+            first.query_one("#result-1").query_one(".result-meta", Static).content
         )
 
 
@@ -837,33 +865,40 @@ async def test_graph_with_no_neighbours_shows_an_empty_state():
 
     app = ThinkShelf(client=NoRelated(), autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
-        screen = await open_shell(app, pilot)
-        await open_project(app, pilot, screen)
+        await open_project(app, pilot)
         await pilot.press("/", *"attention", "enter")
-        results = screen.query_one("#results-list", ListView)
         for _ in range(60):
             await pilot.pause(0.05)
-            if results.children:
+            results = on_results(app)
+            if results is not None and results.query_one(
+                "#results-list", ListView
+            ).children:
                 break
 
         await pilot.press("g")
         for _ in range(60):
             await pilot.pause(0.05)
-            if "related material" in str(screen.query_one("#crumb", Static).content):
+            related = on_results(app)
+            if related is not None and "related material" in str(
+                related.query_one("#crumb", Static).content
+            ):
                 break
+        related = app.screen
+        assert isinstance(related, ResultsScreen)
 
-        assert len(results.children) == 0
+        assert len(related.query_one("#results-list", ListView).children) == 0
         assert "No matching records." in str(
-            screen.query_one("#results-empty", Static).content
+            related.query_one("#results-empty", Static).content
         )
 
 
 async def test_settings_pane_preselects_the_saved_discovered_model():
     app = ThinkShelf(client=FakeClient(), autostart=False)
     async with app.run_test(size=(120, 40)) as pilot:
-        screen = await open_shell(app, pilot)
-        await open_project(app, pilot, screen)
+        await open_project(app, pilot)
         await pilot.press("s")
+        screen = app.screen
+        assert isinstance(screen, SettingsScreen)
         for _ in range(60):
             await pilot.pause(0.05)
             if screen.query_one("#chat-model", Input).value:
@@ -895,9 +930,10 @@ async def test_settings_pane_falls_back_to_manual_for_an_undiscovered_model():
 
     app = ThinkShelf(client=Undiscovered(), autostart=False)
     async with app.run_test(size=(120, 40)) as pilot:
-        screen = await open_shell(app, pilot)
-        await open_project(app, pilot, screen)
+        await open_project(app, pilot)
         await pilot.press("s")
+        screen = app.screen
+        assert isinstance(screen, SettingsScreen)
         for _ in range(60):
             await pilot.pause(0.05)
             if screen.query_one("#chat-model", Input).value:
@@ -913,9 +949,10 @@ async def test_settings_pane_falls_back_to_manual_for_an_undiscovered_model():
 async def test_choosing_a_model_fills_the_fields_and_manual_unlocks_them():
     app = ThinkShelf(client=FakeClient(), autostart=False)
     async with app.run_test(size=(120, 40)) as pilot:
-        screen = await open_shell(app, pilot)
-        await open_project(app, pilot, screen)
+        await open_project(app, pilot)
         await pilot.press("s")
+        screen = app.screen
+        assert isinstance(screen, SettingsScreen)
         for _ in range(60):
             await pilot.pause(0.05)
             if screen.query_one("#chat-model", Input).value:
@@ -939,11 +976,10 @@ async def test_choosing_a_model_fills_the_fields_and_manual_unlocks_them():
 async def test_settings_is_reachable_without_opening_a_project():
     app = ThinkShelf(client=FakeClient(), autostart=False)
     async with app.run_test(size=(120, 40)) as pilot:
-        screen = await open_shell(app, pilot)
+        await open_projects(app, pilot)
 
         await pilot.press("s")
         await pilot.pause(0.2)
 
-        assert screen.current_pane == "settings"
-        assert screen.query_one("#prompt", Input).display is False
-        assert "ctrl+s save" in str(screen.query_one("#hints", Static).content)
+        assert isinstance(app.screen, SettingsScreen)
+        assert "ctrl+s save" in str(app.screen.query_one("#settings-hints", Static).content)

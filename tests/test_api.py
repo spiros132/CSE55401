@@ -651,7 +651,7 @@ def test_unexpected_job_error_fails_the_source_instead_of_leaving_it_processing(
     settled = sources.get_source(index, source["id"])
     assert settled is not None
     assert settled["status"] == "failed"
-    assert "unexpected" in settled["error"]
+    assert "unexpected" in (settled["error"] or "")
     index.close()
     app.close()
 
@@ -725,6 +725,7 @@ def test_changing_the_embedding_model_reembeds_every_source(client, tmp_path):
     for name in ("one.pdf", "two.pdf"):
         client.post(f"/projects/{project['id']}/sources", json={"paths": [make_pdf(tmp_path / name)]})
     deadline = time.monotonic() + 15
+    rows: list[dict[str, Any]] = []
     while time.monotonic() < deadline:
         rows = client.get(f"/projects/{project['id']}/sources").json()["sources"]
         if len(rows) == 2 and all(row["status"] == "indexed" for row in rows):

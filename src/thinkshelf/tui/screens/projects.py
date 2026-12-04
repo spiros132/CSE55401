@@ -1,4 +1,4 @@
-"""Project sidebar: list, selection, create, rename, delete (FR-1, FR-2)."""
+"""All projects: list, create, rename, delete (FR-1). Enter opens a project screen."""
 
 from __future__ import annotations
 
@@ -7,45 +7,41 @@ from typing import ClassVar, override
 
 from textual import work
 from textual.app import ComposeResult
-from textual.message import Message
-from textual.widgets import Label, ListItem, ListView, Static
+from textual.widgets import Label, ListItem, ListView
 
 from thinkshelf.tui.client import DaemonError
-from thinkshelf.tui.panes.base import BasePane
+from thinkshelf.tui.screens.base import BaseScreen
 from thinkshelf.tui.screens.dialogs import PromptScreen
+from thinkshelf.tui.screens.project import ProjectScreen
 from thinkshelf.wire import ProjectOut
 
 
-class ProjectsPane(BasePane):
+class ProjectsScreen(BaseScreen):
     BINDINGS = [
         ("n", "new_project", "New"),
         ("e", "rename_project", "Rename"),
         ("d", "delete_project", "Delete"),
         ("r", "reload", "Refresh"),
+        ("s", "settings", "Settings"),
     ]
-    HINTS: ClassVar[str] = (
-        "enter open · n new · e rename · d delete · r refresh · / search · s settings · ? help"
-    )
-
-    class ProjectSelected(Message):
-        def __init__(self, project: ProjectOut) -> None:
-            super().__init__()
-            self.project = project
-
-    class ProjectsChanged(Message):
-        def __init__(self, projects: list[ProjectOut]) -> None:
-            super().__init__()
-            self.projects = projects
+    HINTS: ClassVar[str] = "enter open · n new · e rename · d delete · r refresh · s settings · ? help"
 
     projects: list[ProjectOut] = []
 
     @override
     def compose(self) -> ComposeResult:
-        yield Static("Projects", id="projects-title")
+        yield self.topbar(self.crumb())
         yield ListView(id="projects")
+        yield self.hints_line()
 
+    @override
+    def crumb(self) -> str:
+        return "Projects"
+
+    @override
     def on_mount(self) -> None:
         self.reload()
+        self.refresh_chrome()
 
     @work(thread=True, exclusive=True)
     def reload(self) -> None:
@@ -64,7 +60,7 @@ class ProjectsPane(BasePane):
         view.extend(ListItem(Label(project["name"])) for project in projects)
         if projects:
             view.index = min(index or 0, len(projects) - 1)
-        self.post_message(self.ProjectsChanged(projects))
+        self.refresh_chrome()
 
     def selected(self) -> ProjectOut | None:
         index = self.query_one("#projects", ListView).index
@@ -76,11 +72,7 @@ class ProjectsPane(BasePane):
         if event.list_view.id == "projects":
             project = self.selected()
             if project is not None:
-                self.post_message(self.ProjectSelected(project))
-
-    @override
-    def focus_first(self) -> None:
-        self.query_one("#projects", ListView).focus()
+                self.app.push_screen(ProjectScreen(project))
 
     def action_reload(self) -> None:
         self.reload()
@@ -155,13 +147,6 @@ class ProjectsPane(BasePane):
         self.app.call_from_thread(self.reload)
 
     DEFAULT_CSS = """
-    ProjectsPane {
-        width: 26;
-        height: 1fr;
-        layout: vertical;
-        border-right: solid $panel;
-    }
-    #projects-title { color: $text-muted; text-style: bold; padding: 0 1; }
     #projects { height: 1fr; }
     #projects > ListItem { padding: 0 1; }
     """

@@ -1,4 +1,4 @@
-"""Textual app shell: boot, then the one-screen workspace."""
+"""Textual app shell: boot, then the projects screen."""
 
 from __future__ import annotations
 
@@ -7,8 +7,9 @@ from textual import work
 from textual.app import App
 
 from thinkshelf.tui.client import ClientProtocol, DaemonClient, ensure_daemon
+from thinkshelf.tui.screens.base import BaseScreen
 from thinkshelf.tui.screens.boot import BootScreen
-from thinkshelf.tui.screens.shell import ShellScreen
+from thinkshelf.tui.screens.projects import ProjectsScreen
 from thinkshelf.wire import HealthOut
 
 
@@ -71,7 +72,6 @@ class ThinkShelf(App[None]):
         self.autostart = autostart
         self.health: HealthOut | None = None
         self.boot: BootScreen | None = None
-        self.shell: ShellScreen | None = None
 
     def on_mount(self) -> None:
         self.boot = BootScreen()
@@ -98,14 +98,14 @@ class ThinkShelf(App[None]):
         if self.boot is not None:
             self.boot.show(health, daemon)
         if self.screen is self.boot:
-            self.shell = ShellScreen()
-            self.switch_screen(self.shell)
+            self.switch_screen(ProjectsScreen())
 
     def set_health(self, health: HealthOut) -> None:
         """One owner for health, so the scope line follows settings saves (FR-24)."""
         self.health = health
-        if self.shell is not None and self.shell.is_mounted:
-            self.shell.refresh_chrome()
+        screen = self.screen
+        if isinstance(screen, BaseScreen) and screen.is_mounted:
+            screen.refresh_chrome()
 
     def on_unmount(self) -> None:
         self.client.close()

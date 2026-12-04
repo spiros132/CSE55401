@@ -1,56 +1,53 @@
-"""Model roles as a pane: discovered models, manual fallback (FR-19)."""
+"""Model roles as a modal: discovered models, manual fallback (FR-19, FR-24)."""
 
 from __future__ import annotations
 
-from typing import ClassVar, override
+from typing import TYPE_CHECKING, ClassVar, cast, override
 
 from textual import work
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, Input, Label, Select
+from textual.screen import ModalScreen
+from textual.widgets import Button, Input, Label, Select, Static
 
 from thinkshelf.tui.client import DaemonError
-from thinkshelf.tui.panes.base import BasePane
 from thinkshelf.wire import HealthOut, ProviderModel, ProvidersOut, Role, SettingsOut
+
+if TYPE_CHECKING:
+    from thinkshelf.tui.app import ThinkShelf
 
 ROLE_NAMES: tuple[Role, ...] = ("embedding", "chat")
 MANUAL = "manual"
 
 
-class SettingsPane(BasePane):
+class SettingsScreen(ModalScreen[None]):
+    """Configured in the middle of whatever screen opened it; esc dismisses."""
+
     BINDINGS = [
         ("ctrl+s", "save", "Save"),
         ("c", "check", "Check"),
         ("r", "rescan", "Rescan"),
+        ("escape", "dismiss", "Close"),
     ]
-    HINTS: ClassVar[str] = "tab fields · ctrl+s save · c check · r rescan · esc sources"
-    DEFAULT_CSS = """
-    SettingsPane {
-        height: 1fr;
-        overflow-y: auto;
+    HINTS: ClassVar[str] = "tab fields · ctrl+s save · c check · r rescan · esc close"
+    CSS = """
+    SettingsScreen {
+        align: center middle;
     }
 
-    #roles {
-        height: auto;
-    }
-    
-    #roles Select {
-        margin-bottom: 1;
-    }
-
-    #roles Label {
-        padding: 0 1;
-    }
-
-    #buttons {
-        height: auto;
-        margin-top: 1;
-    }
-
-    #notice {
-        color: $text-muted;
+    #dialog {
+        width: 70%;
+        height: 80%;
         padding: 1 1;
+        border: solid $panel;
+        background: $surface;
     }
+    #dialog .title { text-style: bold; }
+    #roles { height: auto; }
+    #roles Select { margin-bottom: 1; }
+    #roles Label { padding: 0 1; }
+    #buttons { height: auto; margin-top: 1; }
+    #settings-hints { color: $text-muted; padding-top: 1; }
     """
 
     _info: ProvidersOut = {
@@ -58,30 +55,50 @@ class SettingsPane(BasePane):
         "roles": {"embedding": [], "chat": []},
     }
 
+    @property
+    @override
+    def app(self) -> ThinkShelf:
+        return cast("ThinkShelf", super().app)
+
     @override
     def compose(self) -> ComposeResult:
-        with Vertical(id="roles"):
-            for role in ROLE_NAMES:
-                yield Label(role.capitalize(), id=f"{role}-label")
-                yield Select(
-                    [("Manual…", MANUAL)],
-                    prompt="Choose a model",
-                    allow_blank=True,
-                    type_to_search=False,
-                    id=f"{role}-pick",
-                )
-                yield Input(
-                    placeholder="Base URL, e.g. http://127.0.0.1:11434/v1",
-                    id=f"{role}-url",
-                    disabled=True,
-                )
-                yield Input(placeholder="Model name", id=f"{role}-model", disabled=True)
-        with Horizontal(id="buttons"):
-            yield Button("Save", variant="primary", id="save")
-            yield Button("Check models", id="check")
-            yield Button("Rescan providers", id="rescan")
+        yield Vertical(
+            Label("Model settings", classes="title"),
+            Vertical(
+                *(
+                    part
+                    for role in ROLE_NAMES
+                    for part in (
+                        Label(role.capitalize(), id=f"{role}-label"),
+                        Select(
+                            [("Manual…", MANUAL)],
+                            prompt="Choose a model",
+                            allow_blank=True,
+                            type_to_search=False,
+                            id=f"{role}-pick",
+                        ),
+                        Input(
+                            placeholder="Base URL, e.g. http://127.0.0.1:11434/v1",
+                            id=f"{role}-url",
+                            disabled=True,
+                        ),
+                        Input(placeholder="Model name", id=f"{role}-model", disabled=True),
+                    )
+                ),
+                id="roles",
+            ),
+            Horizontal(
+                Button("Save", variant="primary", id="save"),
+                Button("Check models", id="check"),
+                Button("Rescan providers", id="rescan"),
+                id="buttons",
+            ),
+            Static(self.HINTS, id="settings-hints"),
+            id="dialog",
+        )
 
     def on_mount(self) -> None:
+        self.query_one(f"#{ROLE_NAMES[0]}-pick", Select).focus()
         self._load()
 
     @work(thread=True, exclusive=True)
@@ -166,10 +183,6 @@ class SettingsPane(BasePane):
     def on_select_changed(self, event: Select.Changed) -> None:
         if event.select.id and event.select.id.endswith("-pick"):
             self._sync(event.select.id.removesuffix("-pick"))
-
-    @override
-    def focus_first(self) -> None:
-        self.query_one(f"#{ROLE_NAMES[0]}-pick", Select).focus()
 
     def action_rescan(self) -> None:
         self._rescan()
