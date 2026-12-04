@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import override
 
 from textual.app import ComposeResult
-from textual.widgets import Footer, Header, Static
+from textual.widgets import Static
 
 from thinkshelf.tui.screens.base import BaseScreen
 from thinkshelf.tui.widgets.status import status_line
@@ -17,9 +17,9 @@ class BootScreen(BaseScreen):
 
     @override
     def compose(self) -> ComposeResult:
-        yield Header()
+        yield Static("ThinkShelf", id="boot-title")
         yield Static("daemon    starting…", id="status")
-        yield Footer()
+        yield Static("r retry", id="boot-keys")
 
     def show(
         self, health: HealthOut | None, daemon: str = "running", error: str | None = None
@@ -31,5 +31,7 @@ class BootScreen(BaseScreen):
         self.app.connect_daemon()
 
     CSS = """
-    #status { border: round $primary; padding: 1 2; height: auto; }
+    #boot-title { text-style: bold; padding: 0 1; }
+    #status { height: auto; padding: 0 1; }
+    #boot-keys { color: $text-muted; padding: 0 1; }
     """

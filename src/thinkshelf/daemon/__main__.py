@@ -5,9 +5,9 @@ from __future__ import annotations
 import argparse
 import fcntl
 import os
-import socket
 import sys
 from pathlib import Path
+from socket import AF_UNIX, SOCK_STREAM, socket
 
 import uvicorn
 
@@ -40,7 +40,7 @@ def main() -> None:
     sock_path = paths.socket_path()
     sock_path.unlink(missing_ok=True)
 
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener = socket(AF_UNIX, SOCK_STREAM)
     listener.bind(str(sock_path))
     sock_path.chmod(0o600)
     listener.listen(64)

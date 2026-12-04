@@ -2,6 +2,8 @@
 
 import pymupdf
 import pytest
+from docx import Document
+from pptx import Presentation
 
 from thinkshelf.core.extract import extract
 from thinkshelf.core.extract.pdf import extract_pdf
@@ -102,6 +104,60 @@ def test_corrupt_pdf_raises_readable_error(tmp_path):
 
     with pytest.raises(ValueError, match="not a readable PDF"):
         extract_pdf(path)
+
+
+def test_markdown_and_text_files_keep_their_text(tmp_path):
+    markdown = tmp_path / "notes.md"
+    markdown.write_text("# Graph retrieval\n\nConcept links improve recall.")
+    text = tmp_path / "notes.txt"
+    text.write_text("Plain research notes.")
+
+    markdown_section = extract(markdown)[0]
+    text_section = extract(text)[0]
+
+    assert markdown_section.title == "Graph retrieval"
+    assert markdown_section.kind == "markdown"
+    assert "Concept links" in markdown_section.text
+    assert text_section.title == "Plain research notes."
+    assert text_section.kind == "text"
+
+
+def test_docx_preserves_paragraphs_and_tables(tmp_path):
+    path = tmp_path / "notes.docx"
+    document = Document()
+    document.add_heading("Research notes", level=1)
+    document.add_paragraph("Evidence from the paper.")
+    table = document.add_table(rows=1, cols=2)
+    table.cell(0, 0).text = "Method"
+    table.cell(0, 1).text = "Recall"
+    document.save(path)
+
+    sections = extract(path)
+
+    assert len(sections) == 1
+    assert sections[0].title == "Research notes"
+    assert "Evidence from the paper." in sections[0].text
+    assert "Method | Recall" in sections[0].text
+
+
+def test_pptx_extracts_slide_text_notes_and_image_only_reference(tmp_path):
+    path = tmp_path / "slides.pptx"
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[1])
+    slide.shapes.title.text = "Attention"
+    slide.placeholders[1].text = "Heads encode useful features."
+    slide.notes_slide.notes_text_frame.text = "Compare the ablation results."
+    presentation.slides.add_slide(presentation.slide_layouts[6])
+    presentation.save(path)
+
+    sections = extract(path)
+
+    assert [section.page_no for section in sections] == [1, 2]
+    assert sections[0].title == "Attention"
+    assert "Heads encode useful features." in sections[0].text
+    assert "Compare the ablation results." in sections[0].text
+    assert sections[1].has_text is False
+    assert sections[1].image_path == str(path)
 
 
 def test_unsupported_suffix_is_rejected(tmp_path):

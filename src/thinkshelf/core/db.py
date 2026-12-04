@@ -42,7 +42,21 @@ CREATE TABLE IF NOT EXISTS job (
 CREATE INDEX IF NOT EXISTS job_state ON job (state, created_at);
 """
 
-APP_MIGRATIONS: dict[int, str] = {1: APP_SCHEMA_V1}
+APP_SCHEMA_V2 = """
+CREATE TABLE IF NOT EXISTS chat_message (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL REFERENCES project (id) ON DELETE CASCADE,
+    role       TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    content    TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    model      TEXT,
+    citations  TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE INDEX IF NOT EXISTS chat_message_project ON chat_message (project_id, id);
+"""
+
+APP_MIGRATIONS: dict[int, str] = {1: APP_SCHEMA_V1, 2: APP_SCHEMA_V2}
 
 INDEX_SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS source (
@@ -100,8 +114,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS record_fts USING fts5(text, summary);
 """
 
 INDEX_SCHEMA_V3 = """
--- Concepts come from record keywords; links are derived at query time, never stored,
--- so a common term cannot blow the index up into record pairs (FR-17).
+-- Superseded by the entity graph in v4; kept so an old index can migrate in order.
 CREATE TABLE IF NOT EXISTS concept (
     id   INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
@@ -117,7 +130,60 @@ CREATE TABLE IF NOT EXISTS record_concept (
 CREATE INDEX IF NOT EXISTS record_concept_concept ON record_concept (concept_id);
 """
 
-INDEX_MIGRATIONS: dict[int, str] = {1: INDEX_SCHEMA_V1, 2: INDEX_SCHEMA_V2, 3: INDEX_SCHEMA_V3}
+INDEX_SCHEMA_V4 = """
+-- The entity graph replaces the keyword graph. Entity frequency is counted from
+-- record_entity at query time, so there is no denormalised df to keep in sync.
+CREATE TABLE IF NOT EXISTS entity (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL,
+    name_key    TEXT NOT NULL UNIQUE,
+    entity_type TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS record_entity (
+    record_id INTEGER NOT NULL REFERENCES record (id) ON DELETE CASCADE,
+    entity_id INTEGER NOT NULL REFERENCES entity (id) ON DELETE CASCADE,
+    PRIMARY KEY (record_id, entity_id)
+);
+
+CREATE INDEX IF NOT EXISTS record_entity_entity ON record_entity (entity_id);
+
+CREATE TABLE IF NOT EXISTS relationship (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    record_id        INTEGER NOT NULL REFERENCES record (id) ON DELETE CASCADE,
+    source_entity_id INTEGER NOT NULL REFERENCES entity (id) ON DELETE CASCADE,
+    target_entity_id INTEGER NOT NULL REFERENCES entity (id) ON DELETE CASCADE,
+    relation         TEXT NOT NULL,
+    description      TEXT NOT NULL DEFAULT '',
+    model            TEXT NOT NULL DEFAULT '',
+    prompt_version   TEXT NOT NULL DEFAULT '',
+    UNIQUE (record_id, source_entity_id, target_entity_id, relation)
+);
+
+CREATE INDEX IF NOT EXISTS relationship_record ON relationship (record_id);
+CREATE INDEX IF NOT EXISTS relationship_source ON relationship (source_entity_id);
+CREATE INDEX IF NOT EXISTS relationship_target ON relationship (target_entity_id);
+
+-- One row per record, so a failed extraction is visible without failing the source.
+CREATE TABLE IF NOT EXISTS record_graph (
+    record_id      INTEGER PRIMARY KEY REFERENCES record (id) ON DELETE CASCADE,
+    status         TEXT NOT NULL,
+    model          TEXT NOT NULL DEFAULT '',
+    prompt_version TEXT NOT NULL DEFAULT '',
+    error          TEXT
+);
+
+DROP TABLE IF EXISTS record_concept;
+DROP TABLE IF EXISTS concept;
+"""
+
+INDEX_MIGRATIONS: dict[int, str] = {
+    1: INDEX_SCHEMA_V1,
+    2: INDEX_SCHEMA_V2,
+    3: INDEX_SCHEMA_V3,
+    4: INDEX_SCHEMA_V4,
+}
 
 
 def connect(path: Path, *, vectors: bool = False) -> sqlite3.Connection:

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from thinkshelf import paths
-from thinkshelf.core import db, embed, graph, jobs, records, sources
+from thinkshelf.core import db, embed, graph, jobs, records, relationships, sources
 from thinkshelf.core.config import NotConfigured, load_settings
 from thinkshelf.core.extract import EXTRACTOR_VERSION, extract
 from thinkshelf.core.llm import LLMError, ModelClient
@@ -26,6 +26,24 @@ def _fail(conn: sqlite3.Connection, source_id: str, exc: Exception) -> None:
 
 def _source(conn: sqlite3.Connection, payload: dict[str, Any]) -> SourceOut | None:
     return sources.get_source(conn, str(payload["source_id"]))
+
+
+def _settle(conn: sqlite3.Connection, source: SourceOut) -> None:
+    """Finish a source without hiding a worse status or error the transform step recorded (FR-9)."""
+    status = source["status"]
+    settled = status if status in ("partial", "failed") else "indexed"
+    sources.set_source_status(conn, source["id"], settled, error=source["error"])
+
+
+def _fail_unexpected(project_id: str, payload: dict[str, Any], exc: Exception) -> None:
+    """Expected failures set their own status; anything else must not leave a source 'processing'."""
+    if "source_id" not in payload or not paths.project_dir(project_id).is_dir():
+        return
+    conn = db.open_index_db(project_id)
+    try:
+        sources.set_source_status(conn, str(payload["source_id"]), "failed", error=str(exc)[:500])
+    finally:
+        conn.close()
 
 
 def run_import(project_id: str, payload: dict[str, Any]) -> None:
@@ -55,6 +73,7 @@ def run_import(project_id: str, payload: dict[str, Any]) -> None:
             ]
             embed.delete_vectors(conn, previous)
             records.delete_records(conn, source_id)
+            graph.prune(conn)
             sections = extract(path)
             sources.replace_sections(conn, source_id, sections)
             with db.transaction(conn):
@@ -96,29 +115,42 @@ def run_transform(project_id: str, payload: dict[str, Any]) -> None:
 
         client = ModelClient(role)
         try:
+            built, rejected = records.build_records(conn, client, source_id)
             previous = [
                 row["id"]
                 for row in conn.execute("SELECT id FROM record WHERE source_id = ?", (source_id,))
             ]
-            embed.delete_vectors(conn, previous)
-            records.delete_records(conn, source_id)
-
-            built, rejected = records.build_records(conn, client, source_id)
-            records.store_records(conn, source_id, built)
-            graph.reindex(conn, source_id)
+            # Replace the old records only once a replacement exists, so a retry during a
+            # model outage keeps what the project already had.
+            replaced = bool(built) or not previous
+            if replaced:
+                embed.delete_vectors(conn, previous)
+                records.delete_records(conn, source_id)
+                graph.prune(conn)
+                records.store_records(conn, source_id, built)
+                relationships.extract_source(conn, client, source_id)
         except (LLMError, RuntimeError) as exc:
             _fail(conn, source_id, exc)
             raise
 
-        if rejected:
+        if not replaced:
             sources.set_source_status(
                 conn,
                 source_id,
                 "partial",
+                error=f"retry failed; kept {len(previous)} existing records",
+            )
+        elif rejected:
+            # FR-9's "partial" means some records exist; none at all is a failure.
+            sources.set_source_status(
+                conn,
+                source_id,
+                "partial" if built else "failed",
                 error=f"{len(rejected)} section(s) produced no valid record",
                 section_count=None,
             )
-        jobs.enqueue(app, project_id, EMBED, {"source_id": source_id})
+        if replaced:
+            jobs.enqueue(app, project_id, EMBED, {"source_id": source_id})
     finally:
         conn.close()
         app.close()
@@ -138,9 +170,12 @@ def run_embed(project_id: str, payload: dict[str, Any]) -> None:
 
         role = load_settings(app).embedding
         if role is None:
-            sources.set_source_status(conn, source_id, "indexed", error=None)
+            _settle(conn, source)
             return
 
+        if embed.model_changed(conn, role.model):
+            # Vectors from another model cannot be mixed in; put_settings queued every source again.
+            embed.drop_all(conn)
         rows = [
             {"id": row["id"], "summary": row["summary"], "text": row["text"]}
             for row in conn.execute(
@@ -154,8 +189,7 @@ def run_embed(project_id: str, payload: dict[str, Any]) -> None:
             sources.set_source_status(conn, source_id, "partial", error=str(exc)[:500])
             return
 
-        settled = "partial" if source["status"] == "partial" else "indexed"
-        sources.set_source_status(conn, source_id, settled, error=source["error"])
+        _settle(conn, source)
     finally:
         conn.close()
         app.close()
@@ -164,6 +198,23 @@ def run_embed(project_id: str, payload: dict[str, Any]) -> None:
 HANDLERS = {IMPORT: run_import, TRANSFORM: run_transform, EMBED: run_embed}
 
 
+def enqueue_embed_all(app_conn: sqlite3.Connection, project_id: str) -> None:
+    """Queue an embed job for every source that has records, after the embedding model changed."""
+    if not paths.project_dir(project_id).is_dir():
+        return
+    conn = db.open_index_db(project_id)
+    try:
+        for row in conn.execute("SELECT DISTINCT source_id FROM record"):
+            jobs.enqueue(app_conn, project_id, EMBED, {"source_id": row["source_id"]})
+    finally:
+        conn.close()
+
+
 def run(job: dict[str, Any]) -> None:
     """Dispatch one claimed job. Payload shape is per-kind."""
-    HANDLERS[str(job["kind"])](str(job["project_id"]), json.loads(str(job["payload"])))
+    project_id, payload = str(job["project_id"]), json.loads(str(job["payload"]))
+    try:
+        HANDLERS[str(job["kind"])](project_id, payload)
+    except Exception as exc:
+        _fail_unexpected(project_id, payload, exc)
+        raise

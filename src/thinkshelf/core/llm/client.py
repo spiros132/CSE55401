@@ -73,7 +73,13 @@ class ModelClient:
             content = body["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
             raise LLMError(f"unexpected chat response shape from {self.role.model}") from exc
+        if not isinstance(content, str):
+            # A reasoning model may answer with a null message; that is a model fault, not a crash.
+            raise LLMError(f"{self.role.model} returned no text to parse as JSON")
         return parse_json_object(content)
+
+    def close(self) -> None:
+        self._http.close()
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         body = self._post("/embeddings", {"model": self.role.model, "input": texts})

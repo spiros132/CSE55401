@@ -1,3 +1,4 @@
+import time
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -32,7 +33,7 @@ def test_health_reports_unconfigured_models(monkeypatch, tmp_path):
         body = readiness(client)
     assert body["status"] == "ok"
     assert body["data_dir"] == str(tmp_path)
-    assert body["remote_enabled"] is False
+    assert body["extensions"] == [".docx", ".markdown", ".md", ".pdf", ".pptx", ".txt"]
     assert body["models"] == {
         "embedding": {"configured": False, "reachable": None, "model_available": None},
         "small": {"configured": False, "reachable": None, "model_available": None},

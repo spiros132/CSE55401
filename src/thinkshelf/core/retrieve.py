@@ -5,17 +5,19 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections import defaultdict
-from typing import TypedDict
+from typing import TypedDict, cast
 
 from thinkshelf.core import embed, graph
 from thinkshelf.core.llm import ModelClient
-from thinkshelf.wire import Match, SearchHit, SearchOut, SourceType
+from thinkshelf.wire import Match, RecordDetail, SearchHit, SearchOut, SourceType
 
 RRF_K = 60
 EXCERPT_CHARS = 240
 OVERFETCH = 5
 
-_TOKEN = re.compile(r"[0-9A-Za-z_]{2,}")
+# Unicode words, so Korean and accented terms reach the index instead of being dropped.
+_TOKEN = re.compile(r"\w{2,}")
+_HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]")
 
 
 class _Hydrated(TypedDict):
@@ -69,7 +71,8 @@ def _lexical(
 ) -> list[int]:
     if not tokens:
         return []
-    match = " OR ".join(f'"{token}"' for token in tokens)
+    # A Korean word is indexed with its particles (모델은), so a stem needs a prefix query.
+    match = " OR ".join(f'"{token}"*' if _HANGUL.search(token) else f'"{token}"' for token in tokens)
     extra, params = _filter_sql(source_types, source_ids)
     rows = conn.execute(
         f"""
@@ -140,7 +143,7 @@ def _hydrate(conn: sqlite3.Connection, record_ids: list[int]) -> dict[int, _Hydr
         return {}
     rows = conn.execute(
         f"""
-        SELECT r.id, r.summary, r.text, r.keywords, r.model,
+        SELECT r.id, r.summary, r.text, r.model,
                s.id AS source_id, s.name AS source_name, s.source_type, s.path,
                sec.page_no, sec.title
           FROM record r
@@ -186,7 +189,7 @@ def search(
     if embedder is not None:
         semantic = _semantic(conn, embedder, query, source_types, source_ids, limit)
 
-    # Third ranking: concepts shared with the strongest hits, so related material surfaces
+    # Third ranking: entities shared with the strongest hits, so related material surfaces
     # even when the query words never appear in it (FR-17).
     seeds = [record_id for record_id, _, _ in _rrf([lexical, semantic])][:limit]
     neighbours = graph.neighbours(conn, seeds, limit)
@@ -216,8 +219,23 @@ def search(
     return {"results": results, "semantic_used": bool(semantic)}
 
 
+def record_detail(conn: sqlite3.Connection, record_id: int) -> RecordDetail | None:
+    row = conn.execute(
+        """
+        SELECT r.id AS record_id, r.source_id, s.name AS source_name, s.source_type, s.path,
+               sec.page_no, sec.title, r.text, r.summary, r.model
+          FROM record r
+          JOIN source s ON s.id = r.source_id
+          JOIN section sec ON sec.id = r.section_id
+         WHERE r.id = ?
+        """,
+        (record_id,),
+    ).fetchone()
+    return cast(RecordDetail, dict(row)) if row is not None else None
+
+
 def related_hits(conn: sqlite3.Connection, record_id: int, limit: int = 10) -> list[SearchHit]:
-    """Records connected to one record, explained by the concepts they share (FR-17)."""
+    """Records connected to one record, explained by the entities they share (FR-17)."""
     neighbours = graph.related(conn, record_id, limit)
     hydrated = _hydrate(conn, [neighbour for neighbour, _, _ in neighbours])
     results: list[SearchHit] = []
@@ -228,7 +246,7 @@ def related_hits(conn: sqlite3.Connection, record_id: int, limit: int = 10) -> l
         results.append(
             {
                 **record,
-                "excerpt": f"shares concepts: {shared}"[:EXCERPT_CHARS],
+                "excerpt": f"shares entities: {shared}"[:EXCERPT_CHARS],
                 "score": round(weight, 6),
                 "matched": "graph",
             }

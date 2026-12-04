@@ -38,16 +38,23 @@ def _lm_studio(client: httpx2.Client, base_url: str) -> list[DiscoveredModel]:
         raise ValueError("unexpected /api/v1/models response") from exc
     if not isinstance(raw, list):
         raise TypeError("unexpected /api/v1/models response")
-    return [
+
+    models: list[DiscoveredModel] = []
+    for item in raw:
+        if not isinstance(item, dict) or not isinstance(item.get("key"), str):
+            continue
+        capabilities = item.get("capabilities")
+        models.append(
             {
                 "model": item["key"],
                 "type": "embedding" if item.get("type") == "embedding" else "llm",
-                "vision": bool((item.get("capabilities") or {}).get("vision")),
+                "vision": bool(capabilities.get("vision"))
+                if isinstance(capabilities, dict)
+                else False,
                 "loaded": bool(item.get("loaded_instances")),
             }
-            for item in raw
-            if isinstance(item, dict) and isinstance(item.get("key"), str)
-    ]
+        )
+    return models
 
 
 def _ollama(client: httpx2.Client, base_url: str) -> list[DiscoveredModel]:
@@ -60,15 +67,15 @@ def _ollama(client: httpx2.Client, base_url: str) -> list[DiscoveredModel]:
     if not isinstance(raw, list):
         raise TypeError("unexpected /api/tags response")
     return [
-            {
-                "model": item["name"],
-                # Ollama reports no type or vision flag; an embedding model is named like one.
-                "type": "embedding" if "embed" in item["name"].lower() else "llm",
-                "vision": False,
-                "loaded": None,
-            }
-            for item in raw
-            if isinstance(item, dict) and isinstance(item.get("name"), str)
+        {
+            "model": item["name"],
+            # Ollama reports no type or vision flag; an embedding model is named like one.
+            "type": "embedding" if "embed" in item["name"].lower() else "llm",
+            "vision": False,
+            "loaded": None,
+        }
+        for item in raw
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
     ]
 
 

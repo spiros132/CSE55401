@@ -52,6 +52,22 @@ def test_lm_studio_native_listing_reports_type_state_and_vision():
     ]
 
 
+def test_lm_studio_malformed_capabilities_do_not_crash_discovery():
+    routes = {
+        f"{LM_STUDIO}/api/v1/models": httpx2.Response(
+            200,
+            json={"models": [{"key": "model-a", "capabilities": ["vision"]}]},
+        )
+    }
+
+    entry = providers.discover(client_for(routes))[0]
+
+    assert entry["reachable"] is True
+    assert entry["models"] == [
+        {"model": "model-a", "type": "llm", "vision": False, "loaded": False}
+    ]
+
+
 def test_ollama_listing_infers_embedding_models_from_the_name():
     routes = {
         f"{OLLAMA}/api/tags": httpx2.Response(

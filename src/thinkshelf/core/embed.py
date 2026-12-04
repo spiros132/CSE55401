@@ -7,7 +7,7 @@ import sqlite3
 from typing import Any, cast
 
 from thinkshelf.core.db import transaction
-from thinkshelf.core.llm import ModelClient
+from thinkshelf.core.llm import LLMError, ModelClient
 
 EMBED_BATCH = 32
 EMBED_MAX_CHARS = 2000
@@ -64,6 +64,18 @@ def prepare(conn: sqlite3.Connection, model: str, dim: int) -> None:
         _set_meta(conn, DIM_KEY, str(dim))
 
 
+def drop_all(conn: sqlite3.Connection) -> None:
+    """Forget every vector; the queued embed jobs store each source again."""
+    if table_exists(conn):
+        with transaction(conn):
+            conn.execute("DROP TABLE vec_record")
+
+
+def model_changed(conn: sqlite3.Connection, model: str) -> bool:
+    """True when stored vectors came from another embedding model and cannot be mixed in."""
+    return table_exists(conn) and _meta(conn, MODEL_KEY) != model
+
+
 def delete_vectors(conn: sqlite3.Connection, record_ids: list[int]) -> None:
     if not table_exists(conn) or not record_ids:
         return
@@ -107,14 +119,15 @@ def query(
     """Nearest record ids by distance, or empty when this project has no vectors yet."""
     if not table_exists(conn) or k <= 0:
         return []
-    vector = client.embed([text])
-    if not vector:
-        return []
     try:
+        vector = client.embed([text])
+        if not vector:
+            return []
         rows = conn.execute(
             "SELECT rowid, distance FROM vec_record WHERE embedding MATCH ? AND k = ?",
             (json.dumps(vector[0]), k),
         ).fetchall()
-    except sqlite3.OperationalError:
-        return []  # dimension mismatch with a foreign model; lexical results still stand
+    except (sqlite3.OperationalError, LLMError):
+        # An unreachable endpoint or a dimension mismatch leaves the lexical results standing.
+        return []
     return [(row["rowid"], float(row["distance"])) for row in rows]

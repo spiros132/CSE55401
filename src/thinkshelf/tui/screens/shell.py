@@ -1,54 +1,44 @@
-"""One-screen workspace: projects at left, the current view in place, one prompt line.
+"""One-screen workspace: projects at left, one pane in place, one prompt line.
 
-Replaces the old push/pop screen stack. Modals stay modal for confirmations (FR-1…FR-12).
+The shell is the composition root: layout, project→sources wiring, search prompt and
+chrome. Each pane owns its own rows, keys, hints, CSS and daemon calls (see
+``docs/tui.md``).
 """
 
 from __future__ import annotations
 
-import subprocess
-import sys
-from collections.abc import Callable
-from pathlib import Path
 from typing import override
 
 from textual import work
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal
 from textual.widget import Widget
-from textual.widgets import ContentSwitcher, DataTable, Input, Label, ListItem, ListView, Static
+from textual.widgets import ContentSwitcher, Input, ListView, Static
 
 from thinkshelf.tui.client import DaemonError
+from thinkshelf.tui.panes.base import BasePane
+from thinkshelf.tui.panes.chat import ChatPane
+from thinkshelf.tui.panes.projects import ProjectsPane
 from thinkshelf.tui.panes.results import ResultsPane
 from thinkshelf.tui.panes.settings import SettingsPane
-from thinkshelf.tui.panes.sources import EMPTY_PROJECT, SourcesPane
+from thinkshelf.tui.panes.sources import SourcesPane
 from thinkshelf.tui.screens.base import BaseScreen
-from thinkshelf.tui.screens.dialogs import PromptResult, PromptScreen
 from thinkshelf.tui.screens.help import HelpScreen
+from thinkshelf.tui.screens.reader import ReaderScreen
 from thinkshelf.tui.widgets.status import summary
-from thinkshelf.wire import ProjectOut, SearchHit, SourceOut, Status
+from thinkshelf.wire import ProjectOut, RecordDetail, SearchHit
 
-REFRESH_SECONDS = 2.0
-ACTIVE: set[Status] = {"pending", "processing"}
-
-SIDEBAR_HINTS = "enter open · n new · e rename · d delete · / search · s settings · ? help"
-SOURCES_HINTS = "a add · R retry · o open · / search · esc projects · ? help"
-RESULTS_HINTS = "enter related · ↑↓ result · esc back · / new search · ? help"
-SETTINGS_HINTS = "tab fields · ctrl+s save · c check · r rescan · esc sources"
 INPUT_HINTS = "enter run · esc cancel"
+APP_HINTS = "q quit · c chat · s settings · t theme · ? help · esc back"
 
 
 class ShellScreen(BaseScreen):
     BINDINGS = [
         ("q", "quit", "Quit"),
-        ("n", "new_project", "New"),
-        ("e", "rename_project", "Rename"),
-        ("d", "delete_project", "Delete"),
-        ("a", "add_sources", "Add"),
         ("slash", "search", "Search"),
-        ("R", "retry", "Retry"),
-        ("o", "open_source", "Open"),
+        ("g", "related", "Related"),
+        ("c", "chat", "Chat"),
         ("s", "settings", "Settings"),
-        ("r", "refresh", "Refresh"),
         ("t", "theme", "Theme"),
         ("question_mark", "help", "Help"),
         ("escape", "escape", "Back"),
@@ -56,11 +46,7 @@ class ShellScreen(BaseScreen):
 
     def __init__(self) -> None:
         super().__init__()
-        self.projects: list[ProjectOut] = []
         self.project: ProjectOut | None = None
-        self.sources: list[SourceOut] = []
-        self.query_text = ""
-        self.previous: tuple[str, list[SearchHit], bool] | None = None
 
     @override
     def compose(self) -> ComposeResult:
@@ -68,235 +54,40 @@ class ShellScreen(BaseScreen):
             yield Static("ThinkShelf", id="crumb")
             yield Static("", id="scope")
         with Horizontal(id="body"):
-            with Vertical(id="side"):
-                yield Static("Projects", id="side-title")
-                yield ListView(id="projects")
+            yield ProjectsPane(id="side")
             with ContentSwitcher(initial="sources", id="main"):
                 yield SourcesPane(id="sources")
                 yield ResultsPane(id="results")
                 yield SettingsPane(id="settings")
+                yield ChatPane(id="chat")
         yield Input(placeholder="Search this project…", id="prompt")
         yield Static("", id="hints")
 
     def on_mount(self) -> None:
-        self._refresh_chrome()
-        self.reload_projects()
-        self.set_interval(REFRESH_SECONDS, self._poll)
-        self.query_one("#projects", ListView).focus()
+        self.refresh_chrome()
+        self.projects_pane.focus_first()
 
     # --- projects ---------------------------------------------------------
 
-    @work(thread=True, exclusive=True)
-    def reload_projects(self) -> None:
-        try:
-            projects = self.app.client.list_projects()
-        except DaemonError as exc:
-            self.app.call_from_thread(self.app.notify, str(exc), severity="error")
-            return
-        self.app.call_from_thread(self._show_projects, projects)
-
-    def _show_projects(self, projects: list[ProjectOut]) -> None:
-        self.projects = projects
-        view = self.query_one("#projects", ListView)
-        index = view.index
-        view.clear()
-        view.extend(ListItem(Label(project["name"])) for project in projects)
-        if self.projects:
-            view.index = min(index or 0, len(self.projects) - 1)
-        if self.project is not None and self.project["id"] not in {p["id"] for p in projects}:
-            self.project = None
-            self.sources = []
-            self.sources_pane.show([], EMPTY_PROJECT)
-        self._refresh_chrome()
-
-    def on_list_view_selected(self, event: ListView.Selected) -> None:
-        if event.list_view.id == "projects" and 0 <= event.index < len(self.projects):
-            self._open_project(self.projects[event.index])
-
-    def _open_project(self, project: ProjectOut) -> None:
-        self.project = project
-        self.sources = []
-        self.sources_pane.show([], "Loading…")
+    def on_projects_pane_project_selected(self, event: ProjectsPane.ProjectSelected) -> None:
+        self.project = event.project
+        self.sources_pane.open_project(event.project)
+        self.chat_pane.open_project(event.project)
         self._set_pane("sources")
-        self._fetch_sources()
 
-    def action_new_project(self) -> None:
-        self._ask("New project", "Project name", "", self._create)
-
-    def action_rename_project(self) -> None:
-        project = self._selected_project()
-        if project is not None:
-            self._ask("Rename project", "Project name", project["name"], self._rename(project))
-
-    def action_delete_project(self) -> None:
-        project = self._selected_project()
-        if project is not None:
-            self._ask(
-                "Delete project",
-                f"Type the name to confirm: {project['name']}",
-                "",
-                self._delete(project),
+    def on_projects_pane_projects_changed(self, event: ProjectsPane.ProjectsChanged) -> None:
+        if self.project is not None:
+            current = next(
+                (project for project in event.projects if project["id"] == self.project["id"]),
+                None,
             )
-
-    def _selected_project(self) -> ProjectOut | None:
-        index = self.query_one("#projects", ListView).index
-        if index is None or not (0 <= index < len(self.projects)):
-            return None
-        return self.projects[index]
-
-    def _ask(
-        self, title: str, label: str, value: str, on_ok: Callable[[str], object]
-    ) -> None:
-        def handle(result: PromptResult | None) -> None:
-            if result is not None:
-                on_ok(result["value"])
-
-        self.app.push_screen(PromptScreen(title, label=label, value=value), handle)
-
-    @work(thread=True, exclusive=True)
-    def _create(self, name: str) -> None:
-        try:
-            self.app.client.create_project(name)
-        except DaemonError as exc:
-            self.app.call_from_thread(self.app.notify, str(exc), severity="error")
-            return
-        self.app.call_from_thread(self.reload_projects)
-
-    def _rename(self, project: ProjectOut) -> Callable[[str], None]:
-        def apply(name: str) -> None:
-            self._apply_rename(project["id"], name)
-
-        return apply
-
-    @work(thread=True, exclusive=True)
-    def _apply_rename(self, project_id: str, name: str) -> None:
-        try:
-            self.app.client.rename_project(project_id, name)
-        except DaemonError as exc:
-            self.app.call_from_thread(self.app.notify, str(exc), severity="error")
-            return
-        self.app.call_from_thread(self.reload_projects)
-
-    def _delete(self, project: ProjectOut) -> Callable[[str], None]:
-        def apply(typed: str) -> None:
-            if typed != project["name"]:
-                self.app.notify("name did not match; nothing deleted", severity="warning")
-                return
-            self._apply_delete(project["id"])
-
-        return apply
-
-    @work(thread=True, exclusive=True)
-    def _apply_delete(self, project_id: str) -> None:
-        try:
-            self.app.client.delete_project(project_id)
-        except DaemonError as exc:
-            self.app.call_from_thread(self.app.notify, str(exc), severity="error")
-            return
-        if self.project is not None and self.project["id"] == project_id:
-            self.project = None
-        self.app.call_from_thread(self.reload_projects)
-
-    # --- sources ----------------------------------------------------------
-
-    @work(thread=True, exclusive=True)
-    def _fetch_sources(self) -> None:
-        project = self.project
-        if project is None:
-            return
-        try:
-            rows = self.app.client.list_sources(project["id"])
-        except DaemonError as exc:
-            self.app.call_from_thread(self.app.notify, str(exc), severity="error")
-            return
-        self.app.call_from_thread(self._show_sources, project["id"], rows)
-
-    def _show_sources(self, project_id: str, rows: list[SourceOut]) -> None:
-        if self.project is None or self.project["id"] != project_id:
-            return
-        self.sources = rows
-        self.sources_pane.show(rows, "No sources yet — press a to add one.")
-        self._refresh_chrome()
-
-    def _poll(self) -> None:
-        if self.project is None or self.current_pane != "sources":
-            return
-        if not self.sources or any(source["status"] in ACTIVE for source in self.sources):
-            self._fetch_sources()
-
-    def action_add_sources(self) -> None:
-        if self.project is None:
-            self.app.notify("Open a project first.", severity="warning")
-            return
-        source_types = (
-            self.app.health["source_types"] if self.app.health is not None else ["paper"]
-        )
-
-        def handle(result: PromptResult | None) -> None:
-            if result is not None:
-                self._add(result["value"], result["option"] or "paper")
-
-        self.app.push_screen(
-            PromptScreen(
-                "Add material",
-                label="File or folder path",
-                options=[(name.replace("_", " "), name) for name in source_types],
-                hint="PDF for now; folders are scanned for supported files.",
-            ),
-            handle,
-        )
-
-    @work(thread=True, exclusive=True)
-    def _add(self, path: str, source_type: str) -> None:
-        assert self.project is not None
-        absolute = str(Path(path).expanduser().resolve())
-        try:
-            result = self.app.client.add_sources(self.project["id"], [absolute], source_type)
-        except DaemonError as exc:
-            self.app.call_from_thread(self.app.notify, str(exc), severity="error")
-            return
-        added = len(result["added"])
-        skipped = len(result["skipped"])
-        rejected = len(result["rejected"])
-        message = f"{added} queued" if added else "nothing to queue"
-        if skipped:
-            message += f", {skipped} unchanged"
-        if rejected:
-            message += f", {rejected} unsupported or missing"
-        if not added and not skipped and not rejected:
-            message = "no supported files found in that folder"
-        self.app.call_from_thread(self.app.notify, message)
-        self.app.call_from_thread(self._fetch_sources)
-
-    def action_retry(self) -> None:
-        source = self.sources_pane.selected()
-        if source is None:
-            return
-        self._retry(source["id"])
-
-    @work(thread=True, exclusive=True)
-    def _retry(self, source_id: str) -> None:
-        assert self.project is not None
-        try:
-            self.app.client.retry_source(self.project["id"], source_id)
-        except DaemonError as exc:
-            self.app.call_from_thread(self.app.notify, str(exc), severity="error")
-            return
-        self.app.call_from_thread(self._fetch_sources)
-
-    def action_open_source(self) -> None:
-        source = self.sources_pane.selected()
-        if source is None:
-            return
-        path = Path(source["path"])
-        if not path.is_file():
-            self.app.notify(f"file is no longer there: {path}", severity="error")
-            return
-        opener = "open" if sys.platform == "darwin" else "xdg-open"
-        try:
-            subprocess.Popen([opener, str(path)])
-        except OSError as exc:
-            self.app.notify(f"could not open {path}: {exc}", severity="error")
+            if current is None:
+                self.project = None
+                self.sources_pane.open_project(None)
+                self.chat_pane.open_project(None)
+            else:
+                self.project = current
+        self.refresh_chrome()
 
     # --- search -----------------------------------------------------------
 
@@ -304,6 +95,11 @@ class ShellScreen(BaseScreen):
         if self.project is None:
             self.app.notify("Open a project first.", severity="warning")
             return
+        if self.current_pane == "settings":
+            self.app.notify("Leave settings to search.", severity="warning")
+            return
+        if self.current_pane == "chat":
+            self._set_pane("sources")
         self.query_one("#prompt", Input).focus()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
@@ -317,9 +113,11 @@ class ShellScreen(BaseScreen):
 
     @work(thread=True, exclusive=True)
     def _search(self, query: str) -> None:
-        assert self.project is not None
+        project = self.project
+        if project is None:
+            return
         try:
-            response = self.app.client.search(self.project["id"], query)
+            response = self.app.client.search(project["id"], query)
         except DaemonError as exc:
             self.app.call_from_thread(self.app.notify, str(exc), severity="error")
             return
@@ -328,19 +126,39 @@ class ShellScreen(BaseScreen):
         )
 
     def _show_results(self, query: str, results: list[SearchHit], semantic_used: bool) -> None:
-        self.previous = None
-        self.query_text = query
         self.results_pane.show(query, results, semantic_used)
         self._set_pane("results")
 
-    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
-        if event.data_table.id == "results-table":
-            self.action_related()
+    def on_list_view_selected(self, event: ListView.Selected) -> None:
+        if event.list_view.id == "results-list":
+            self.action_open_record()
+
+    def action_open_record(self) -> None:
+        record = self.results_pane.selected()
+        project = self.project
+        if record is not None and project is not None:
+            self._get_record(project["id"], int(record["record_id"]))
+
+    @work(thread=True, exclusive=True)
+    def _get_record(self, project_id: str, record_id: int) -> None:
+        try:
+            record = self.app.client.get_record(project_id, record_id)
+        except DaemonError as exc:
+            self.app.call_from_thread(self.app.notify, str(exc), severity="error")
+            return
+        self.app.call_from_thread(self._show_record, record)
+
+    def _show_record(self, record: RecordDetail) -> None:
+        self.app.push_screen(ReaderScreen(record))
 
     def action_related(self) -> None:
+        if self.current_pane != "results":
+            return
         record = self.results_pane.selected()
-        if record is not None and self.project is not None:
-            self._related(self.project["id"], int(record["record_id"]))
+        project = self.project
+        if record is None or project is None:
+            return
+        self._related(project["id"], int(record["record_id"]))
 
     @work(thread=True, exclusive=True)
     def _related(self, project_id: str, record_id: int) -> None:
@@ -352,12 +170,18 @@ class ShellScreen(BaseScreen):
         self.app.call_from_thread(self._show_related, response["results"])
 
     def _show_related(self, results: list[SearchHit]) -> None:
-        self.previous = (self.query_text, self.results_pane.results, True)
-        self.query_text = "related material"
-        self.results_pane.show("related material", results, True)
+        self.results_pane.show_related(results)
         self._set_pane("results")
 
-    # --- chrome and focus -------------------------------------------------
+    # --- panes and chrome -------------------------------------------------
+
+    @property
+    def projects_pane(self) -> ProjectsPane:
+        return self.query_one(ProjectsPane)
+
+    @property
+    def chat_pane(self) -> ChatPane:
+        return self.query_one(ChatPane)
 
     @property
     def sources_pane(self) -> SourcesPane:
@@ -377,23 +201,27 @@ class ShellScreen(BaseScreen):
 
     def _set_pane(self, name: str) -> None:
         self.query_one(ContentSwitcher).current = name
-        self.query_one("#prompt", Input).display = name != "settings"
+        self.query_one("#prompt", Input).display = name not in {"settings", "chat"}
         if name == "sources":
-            self.sources_pane.focus_list()
+            self.sources_pane.focus_first()
         elif name == "results":
-            self.results_pane.focus_list()
+            self.results_pane.focus_first()
+        elif name == "chat":
+            self.chat_pane.focus_first()
         else:
             self.settings_pane.focus_first()
-        self._refresh_chrome()
+        self.refresh_chrome()
 
-    def _refresh_chrome(self) -> None:
+    def refresh_chrome(self) -> None:
         name = self.project["name"] if self.project is not None else "no project"
-        crumb = f"ThinkShelf  ·  {name}"
+        crumb = name
         pane = self.current_pane
-        if pane == "results" and self.query_text:
-            crumb += f'  ›  results “{self.query_text}”'
+        if pane == "results" and self.results_pane.query_text:
+            crumb += f'  ›  results “{self.results_pane.query_text}”'
         elif pane == "settings":
             crumb += "  ›  settings"
+        elif pane == "chat":
+            crumb += "  ›  chat"
         else:
             crumb += "  ›  sources"
         self.query_one("#crumb", Static).update(crumb)
@@ -402,29 +230,29 @@ class ShellScreen(BaseScreen):
 
     def _hints_for(self, widget: Widget | None) -> str:
         if widget is None:
-            return SIDEBAR_HINTS
+            return ProjectsPane.HINTS
         if widget is self.query_one("#prompt", Input):
             return INPUT_HINTS
-        ids = {ancestor.id for ancestor in widget.ancestors}
-        if "settings" in ids:
-            return SETTINGS_HINTS
-        if widget is self.sources_pane or widget.id == "sources-table":
-            return SOURCES_HINTS
-        if widget is self.results_pane or widget.id == "results-table":
-            return RESULTS_HINTS
-        return SIDEBAR_HINTS
+        if isinstance(widget, BasePane):
+            return widget.HINTS
+        for ancestor in widget.ancestors:
+            if isinstance(ancestor, BasePane):
+                return ancestor.HINTS
+        return ProjectsPane.HINTS
 
     def on_descendant_focus(self) -> None:
-        self._refresh_chrome()
+        self.refresh_chrome()
+
+    # --- global actions ---------------------------------------------------
 
     def action_settings(self) -> None:
         self._set_pane("settings")
 
-    def action_refresh(self) -> None:
-        if self.current_pane == "sources" and self.project is not None:
-            self._fetch_sources()
-        else:
-            self.reload_projects()
+    def action_chat(self) -> None:
+        if self.project is None:
+            self.app.notify("Open a project first.", severity="warning")
+            return
+        self._set_pane("chat")
 
     def action_theme(self) -> None:
         themes = sorted(self.app.available_themes)
@@ -434,43 +262,43 @@ class ShellScreen(BaseScreen):
         self.app.notify(f"theme: {themes[index]}")
 
     def action_help(self) -> None:
-        self.app.push_screen(HelpScreen())
+        self.app.push_screen(
+            HelpScreen(
+                [
+                    ("Projects", ProjectsPane.HINTS),
+                    ("Sources", SourcesPane.HINTS),
+                    ("Results", ResultsPane.HINTS),
+                    ("Settings", SettingsPane.HINTS),
+                    ("Chat", ChatPane.HINTS),
+                    ("Search", INPUT_HINTS),
+                    ("App", APP_HINTS),
+                ]
+            )
+        )
 
     def action_escape(self) -> None:
-        if self.previous is not None and self.current_pane == "results":
-            query, results, semantic_used = self.previous
-            self.previous = None
-            self._show_results(query, results, semantic_used)
-            return
-        if self.query_one("#prompt", Input).has_focus:
-            self.query_one("#prompt", Input).value = ""
+        prompt = self.query_one("#prompt", Input)
+        if prompt.has_focus:
+            prompt.value = ""
             self._set_pane(self.current_pane)
-        elif self.current_pane != "sources":
+            return
+        if self.current_pane == "results" and self.results_pane.back():
+            self._set_pane("results")
+            return
+        if self.current_pane != "sources":
             self._set_pane("sources")
-        else:
-            self.query_one("#projects", ListView).focus()
+            return
+        self.projects_pane.focus_first()
 
     def action_quit(self) -> None:
         self.app.exit()
 
     CSS = """
     #topbar { height: 1; }
-    #crumb { width: 1fr; text-style: bold; }
-    #scope { width: auto; color: $text-muted; }
+    #crumb { width: 1fr; text-style: bold; padding: 0 1; }
+    #scope { width: auto; color: $text-muted; padding: 0 1; }
     #body { height: 1fr; }
-    #side { width: 26; border-right: solid $panel; }
-    #side-title { color: $text-muted; text-style: bold; }
-    #projects { height: 1fr; }
-    #main { width: 1fr; height: 1fr; padding-left: 1; }
-    SourcesPane, ResultsPane, SettingsPane { height: 1fr; }
-    SettingsPane { overflow-y: auto; }
-    #sources-table, #results-table { height: 1fr; }
-    #sources-empty, #results-empty { height: 1; color: $text-muted; }
+    #main { width: 1fr; height: 1fr; padding: 0 1; }
     #prompt { margin-top: 1; }
-    #hints { height: 1; color: $text-muted; }
-    #roles { height: auto; }
-    #roles Select, #roles Input { margin-bottom: 1; }
-    #buttons { height: auto; margin-top: 1; }
-    #buttons Button { margin-right: 2; }
-    #notice { color: $text-muted; padding-top: 1; }
+    #hints { height: 1; color: $text-muted; padding: 0 1; }
     """

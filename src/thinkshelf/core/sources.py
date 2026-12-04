@@ -3,17 +3,26 @@
 from __future__ import annotations
 
 import hashlib
+import shutil
 import sqlite3
 import uuid
 from pathlib import Path
 from typing import cast
 
-from thinkshelf.core import db, jobs
+from thinkshelf import paths
+from thinkshelf.core import db, embed, graph, jobs, records
 from thinkshelf.core.extract import EXTRACTOR_VERSION, SUPPORTED_SUFFIXES
 from thinkshelf.core.models import SOURCE_TYPES, Section, utcnow
 from thinkshelf.wire import AddSourcesOut, SectionOut, SourceOut
 
 IMPORT_JOB = "import_source"
+TRANSFORM_JOB = "transform_source"
+# shortcut: only dot-folders and node_modules are skipped, extend when a real folder needs it
+SKIPPED_DIRS = {"node_modules"}
+
+
+def _is_junk(name: str) -> bool:
+    return name.startswith(".") or name in SKIPPED_DIRS
 
 
 def expand_paths(raw_paths: list[str]) -> tuple[list[Path], list[str]]:
@@ -27,6 +36,9 @@ def expand_paths(raw_paths: list[str]) -> tuple[list[Path], list[str]]:
             raise ValueError(f"path must be absolute: {raw}")
         if path.is_dir():
             for candidate in sorted(path.rglob("*")):
+                # Tooling folders are never research material, and each file costs model calls.
+                if any(_is_junk(part) for part in candidate.relative_to(path).parts[:-1]):
+                    continue
                 if candidate.suffix.lower() in SUPPORTED_SUFFIXES and candidate.is_file():
                     accepted.append(candidate)
                 elif candidate.is_file():
@@ -38,12 +50,27 @@ def expand_paths(raw_paths: list[str]) -> tuple[list[Path], list[str]]:
                 rejected.append(str(path))
         else:
             rejected.append(str(path))
-    return accepted, [str(item) for item in rejected]
+    return list(dict.fromkeys(path.resolve() for path in accepted)), [str(item) for item in rejected]
 
 
 def _sha256(path: Path) -> str:
     with path.open("rb") as handle:
         return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def _copy_into(project_id: str, path: Path, digest: str) -> Path:
+    """Copy a source into the project, reusing an identical copy and never overwriting."""
+    folder = paths.project_dir(project_id) / "sources"
+    folder.mkdir(parents=True, exist_ok=True)
+    candidate = folder / path.name
+    number = 1
+    while candidate.exists():
+        if _sha256(candidate) == digest:
+            return candidate
+        number += 1
+        candidate = folder / f"{path.stem}-{number}{path.suffix}"
+    shutil.copy2(path, candidate)
+    return candidate
 
 
 def list_sources(conn: sqlite3.Connection) -> list[SourceOut]:
@@ -65,6 +92,7 @@ def add_sources(
     project_id: str,
     raw_paths: list[str],
     source_type: str,
+    copy: bool = False,
 ) -> AddSourcesOut:
     if source_type not in SOURCE_TYPES:
         raise ValueError(f"unknown source type: {source_type}")
@@ -72,14 +100,19 @@ def add_sources(
     accepted, rejected = expand_paths(raw_paths)
     added: list[SourceOut] = []
     skipped: list[SourceOut] = []
+    seen_targets: set[Path] = set()
 
     for path in accepted:
         path = path.resolve()
         # shortcut: hashing runs in the request thread; move it into the job if large files stall add.
         digest = _sha256(path)
-        stat = path.stat()
+        target = _copy_into(project_id, path, digest) if copy else path
+        if target in seen_targets:
+            continue
+        seen_targets.add(target)
+        stat = target.stat()
         existing = index_conn.execute(
-            "SELECT * FROM source WHERE path = ?", (str(path),)
+            "SELECT * FROM source WHERE path = ?", (str(target),)
         ).fetchone()
 
         # FR-8: an unchanged source is not re-extracted.
@@ -89,7 +122,15 @@ def add_sources(
             and existing["extractor_version"] == EXTRACTOR_VERSION
             and existing["status"] in ("indexed", "partial")
         ):
-            skipped.append(cast(SourceOut, dict(existing)))
+            row = dict(existing)
+            if row["source_type"] != source_type:
+                # Re-adding under another classification only relabels; records need no rebuild.
+                with db.transaction(index_conn):
+                    index_conn.execute(
+                        "UPDATE source SET source_type = ? WHERE id = ?", (source_type, row["id"])
+                    )
+                row["source_type"] = source_type
+            skipped.append(cast(SourceOut, row))
             continue
 
         now = utcnow()
@@ -110,8 +151,8 @@ def add_sources(
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
                     (
                         source_id,
-                        str(path),
-                        path.name,
+                        str(target),
+                        target.name,
                         source_type,
                         digest,
                         stat.st_size,
@@ -129,6 +170,38 @@ def add_sources(
     return {"added": added, "skipped": skipped, "rejected": rejected}
 
 
+def delete_source(
+    app_conn: sqlite3.Connection,
+    index_conn: sqlite3.Connection,
+    project_id: str,
+    source_id: str,
+) -> bool:
+    """Remove a source and everything derived from it, plus a copy made inside the project."""
+    source = get_source(index_conn, source_id)
+    if source is None:
+        return False
+
+    record_ids = [
+        row["id"]
+        for row in index_conn.execute("SELECT id FROM record WHERE source_id = ?", (source_id,))
+    ]
+    # FTS5 and sqlite-vec have no foreign keys, so clear them before the source cascades.
+    embed.delete_vectors(index_conn, record_ids)
+    records.delete_records(index_conn, source_id)
+    with db.transaction(index_conn):
+        index_conn.execute("DELETE FROM source WHERE id = ?", (source_id,))
+    graph.prune(index_conn)
+    jobs.cancel_pending(app_conn, project_id, source_id)
+
+    path = Path(source["path"])
+    if path.is_relative_to(paths.project_dir(project_id)):
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass  # the rows are gone; a locked file is the user's to remove
+    return True
+
+
 def retry_source(
     app_conn: sqlite3.Connection, index_conn: sqlite3.Connection, project_id: str, source_id: str
 ) -> SourceOut | None:
@@ -139,7 +212,16 @@ def retry_source(
         index_conn.execute(
             "UPDATE source SET status = 'pending', error = NULL WHERE id = ?", (source_id,)
         )
-    jobs.enqueue(app_conn, project_id, IMPORT_JOB, {"source_id": source_id})
+    # Current sections need no second extraction: re-extracting deletes the records before the
+    # model is asked, so an outage during the retry would leave the source with nothing.
+    extracted = (
+        source["section_count"] > 0
+        and source["extractor_version"] == EXTRACTOR_VERSION
+        and Path(source["path"]).is_file()
+    )
+    jobs.enqueue(
+        app_conn, project_id, TRANSFORM_JOB if extracted else IMPORT_JOB, {"source_id": source_id}
+    )
     return get_source(index_conn, source_id)
 
 

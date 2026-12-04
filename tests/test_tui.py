@@ -1,18 +1,30 @@
+import threading
 from pathlib import Path
 from typing import cast, override
 
+from rich.text import Text
+from textual.color import Color
 from textual.pilot import Pilot
-from textual.widgets import DataTable, Input, Label, ListView, Select, Static
+from textual.widgets import Checkbox, DataTable, Input, Label, ListView, Select, Static
 
 from thinkshelf.tui.app import ThinkShelf
+from thinkshelf.tui.client import DaemonError
+from thinkshelf.tui.panes.chat import ChatPane, answer_text
 from thinkshelf.tui.panes.settings import MANUAL
+from thinkshelf.tui.screens.dialogs import ConfirmScreen
+from thinkshelf.tui.screens.file_dialog import AddSourceRequest, AddSourceScreen, SourceTree
+from thinkshelf.tui.screens.help import HelpScreen
+from thinkshelf.tui.screens.reader import ReaderScreen
 from thinkshelf.tui.screens.shell import ShellScreen
 from thinkshelf.tui.widgets.status import status_line, summary
 from thinkshelf.wire import (
     AddSourcesOut,
+    ChatMessageOut,
+    ChatMessagesOut,
     HealthOut,
     ProjectOut,
     ProvidersOut,
+    RecordDetail,
     RelatedOut,
     SearchOut,
     SettingsOut,
@@ -23,7 +35,6 @@ HEALTH: HealthOut = {
     "status": "ok",
     "version": "0.1.0",
     "data_dir": "/tmp/store",
-    "remote_enabled": False,
     "models": {
         "embedding": {"configured": False, "reachable": None, "model_available": None},
         "small": {
@@ -42,6 +53,7 @@ HEALTH: HealthOut = {
         },
     },
     "source_types": ["paper", "slide_deck", "other"],
+    "extensions": [".docx", ".md", ".markdown", ".pdf", ".pptx", ".txt"],
 }
 
 PROJECTS: list[ProjectOut] = [
@@ -158,9 +170,8 @@ def test_status_line_accepts_a_running_older_daemon():
     assert "reachable, not verified · qwen2.5:3b" in status_line(cast(HealthOut, older), "running")
 
 
-def test_summary_marks_scope_and_model_count():
-    assert summary(HEALTH).startswith("local · models: 2/3")
-    assert summary({**HEALTH, "remote_enabled": True}).startswith("REMOTE")
+def test_summary_marks_model_count():
+    assert summary(HEALTH) == "local · models: 2/3"
     assert summary(None) == "connecting…"
 
 
@@ -168,6 +179,10 @@ class FakeClient:
     def __init__(self) -> None:
         self.sock: Path | None = None
         self.closed = False
+        self.sources: list[SourceOut] = list(SOURCES)
+        self.deleted: list[tuple[str, str]] = []
+        self.chat_questions: list[tuple[str, str]] = []
+        self.source_list_calls = 0
 
     def health(self) -> HealthOut:
         return HEALTH
@@ -185,7 +200,12 @@ class FakeClient:
         pass
 
     def list_sources(self, project_id: str) -> list[SourceOut]:
-        return SOURCES
+        self.source_list_calls += 1
+        return self.sources
+
+    def delete_source(self, project_id: str, source_id: str) -> None:
+        self.deleted.append((project_id, source_id))
+        self.sources = [source for source in self.sources if source["id"] != source_id]
 
     def search(
         self, project_id: str, query: str, limit: int = 10, source_types: list[str] | None = None
@@ -221,18 +241,17 @@ class FakeClient:
                 },
                 "large": None,
             },
-            "remote_enabled": False,
         }
 
     def get_providers(self) -> ProvidersOut:
         return PROVIDERS
 
-    def save_settings(
-        self, roles: dict[str, dict[str, str]], remote_enabled: bool = False
-    ) -> SettingsOut:
+    def save_settings(self, roles: dict[str, dict[str, str]]) -> SettingsOut:
         return self.get_settings()
 
-    def add_sources(self, project_id: str, paths: list[str], source_type: str) -> AddSourcesOut:
+    def add_sources(
+        self, project_id: str, paths: list[str], source_type: str, copy: bool = False
+    ) -> AddSourcesOut:
         return {"added": [], "skipped": [], "rejected": []}
 
     def retry_source(self, project_id: str, source_id: str) -> SourceOut:
@@ -250,13 +269,53 @@ class FakeClient:
                     "page_no": None,
                     "title": "Attention notes",
                     "summary": "Notes on attention",
-                    "excerpt": "shares concepts: attention, memory",
+                    "excerpt": "shares entities: attention, memory",
                     "model": "stub-small",
                     "score": 0.5,
                     "matched": "graph",
                 }
             ]
         }
+
+    def get_record(self, project_id: str, record_id: int) -> RecordDetail:
+        return {
+            "record_id": record_id,
+            "source_id": "s1",
+            "source_name": "paper.pdf",
+            "source_type": "paper",
+            "path": "/tmp/paper.pdf",
+            "page_no": 4,
+            "title": "Attention",
+            "text": "Full extracted section text for reading.",
+            "summary": "Evidence summary",
+            "model": "stub-small",
+        }
+
+    def chat_history(self, project_id: str) -> ChatMessagesOut:
+        return {"messages": []}
+
+    def chat(self, project_id: str, question: str, request_id: str) -> ChatMessageOut:
+        self.chat_questions.append((project_id, question))
+        return {
+            "id": len(self.chat_questions) * 2,
+            "role": "assistant",
+            "content": "The project evidence supports this [1].",
+            "created_at": "2026-12-02T10:00:00+00:00",
+            "model": "stub-small",
+            "citations": [
+                {
+                    "record_id": 1,
+                    "source_name": "paper.pdf",
+                    "source_type": "paper",
+                    "path": "/tmp/paper.pdf",
+                    "page_no": 4,
+                    "title": "Attention",
+                }
+            ],
+        }
+
+    def cancel_chat(self, project_id: str, request_id: str) -> None:
+        pass
 
     def close(self) -> None:
         self.closed = True
@@ -296,6 +355,11 @@ async def test_shell_lands_on_the_project_list():
             "Kernel fusion",
         ]
         assert view.index == 0
+        assert screen.query_one("#sources").size.width > 0
+        assert screen.query_one("#projects-title").styles.padding.left == 1
+        assert screen.query_one("#projects > ListItem").styles.padding.right == 1
+        assert screen.query_one("#hints", Static).styles.padding.left == 1
+        assert screen.query_one("#main").styles.padding.right == 1
     assert client.closed
 
 
@@ -314,26 +378,54 @@ async def test_opening_a_project_fills_the_sources_pane():
         assert str(failed[2]) == "✖ failed"
         assert failed[4] == "not a readable PDF"
         assert "Sparse attention" in str(screen.query_one("#crumb", Static).content)
+        assert screen.query_one("#sources-empty", Static).styles.padding.left == 1
+
+
+async def test_empty_project_is_not_polled_repeatedly():
+    class EmptySources(FakeClient):
+        @override
+        def list_sources(self, project_id: str) -> list[SourceOut]:
+            self.source_list_calls += 1
+            return []
+
+    client = EmptySources()
+    app = ThinkShelf(client=client, autostart=False)
+    async with app.run_test(size=(120, 32)) as pilot:
+        screen = await open_shell(app, pilot)
+        await pilot.press("enter")
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if client.source_list_calls:
+                break
+        calls = client.source_list_calls
+
+        screen.sources_pane._poll()
+        await pilot.pause(0.1)
+
+        assert calls == 1
+        assert client.source_list_calls == calls
 
 
 async def test_search_prompt_pushes_results_into_the_same_screen():
+
     app = ThinkShelf(client=FakeClient(), autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
         screen = await open_shell(app, pilot)
         await open_project(app, pilot, screen)
 
         await pilot.press("/")
+        assert screen.query_one("#prompt", Input).size.height == 1
         assert "enter run" in str(screen.query_one("#hints", Static).content)
         await pilot.press(*"attention", "enter")
+        results = screen.query_one("#results-list", ListView)
         for _ in range(60):
             await pilot.pause(0.05)
-            if screen.query_one("#results-table", DataTable).row_count:
+            if results.children:
                 break
 
-        row = screen.query_one("#results-table", DataTable).get_row("1")
-        assert row[0] == "paper.pdf"
-        assert row[1] == "p. 4"
-        assert "attention" in str(row[2])
+        row = screen.query_one("#result-1")
+        assert "paper.pdf · p. 4" in str(row.query_one(".result-meta", Static).content)
+        assert "attention" in str(row.query_one(".result-excerpt", Static).content)
         assert "results “attention”" in str(screen.query_one("#crumb", Static).content)
 
         await pilot.press("escape")
@@ -341,35 +433,423 @@ async def test_search_prompt_pushes_results_into_the_same_screen():
         assert screen.query_one("#sources-table", DataTable).row_count == 2
 
 
-async def test_enter_on_a_result_shows_related_material_and_escape_restores():
+async def test_search_result_excerpt_wraps_instead_of_scrolling_horizontally():
+    class LongExcerptClient(FakeClient):
+        @override
+        def search(
+            self,
+            project_id: str,
+            query: str,
+            limit: int = 10,
+            source_types: list[str] | None = None,
+        ) -> SearchOut:
+            response = super().search(project_id, query, limit, source_types)
+            response["results"][0]["excerpt"] = "A long excerpt with readable words. " * 12
+            return response
+
+    app = ThinkShelf(client=LongExcerptClient(), autostart=False)
+    async with app.run_test(size=(72, 32)) as pilot:
+        screen = await open_shell(app, pilot)
+        await open_project(app, pilot, screen)
+        await pilot.press("/", *"attention", "enter")
+
+        results = screen.query_one("#results-list", ListView)
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if results.children:
+                break
+
+        excerpt = screen.query_one("#result-1 .result-excerpt", Static)
+        assert excerpt.size.height > 1
+        assert results.max_scroll_x == 0
+
+
+async def test_d_removes_the_selected_source_after_confirmation():
+    client = FakeClient()
+    app = ThinkShelf(client=client, autostart=False)
+    async with app.run_test(size=(120, 32)) as pilot:
+        screen = await open_shell(app, pilot)
+        await open_project(app, pilot, screen)
+
+        await pilot.press("d")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmScreen)
+        assert client.deleted == []
+
+        await pilot.click("#ok")
+        table = screen.query_one("#sources-table", DataTable)
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if table.row_count == 1:
+                break
+
+        assert client.deleted == [("p1", "s1")]
+        assert table.get_row("s2")[0] == "broken.pdf"
+    assert client.closed
+
+
+async def test_source_keys_do_nothing_while_settings_has_focus():
+    client = FakeClient()
+    app = ThinkShelf(client=client, autostart=False)
+    async with app.run_test(size=(120, 32)) as pilot:
+        screen = await open_shell(app, pilot)
+        await open_project(app, pilot, screen)
+        await pilot.press("s")
+        await pilot.pause(0.2)
+
+        await pilot.press("a")
+        await pilot.pause()
+        assert not isinstance(app.screen, AddSourceScreen)
+
+        await pilot.press("d")
+        await pilot.pause()
+        assert not isinstance(app.screen, ConfirmScreen)
+        assert client.deleted == []
+
+
+async def test_d_does_not_delete_a_source_from_results():
+    client = FakeClient()
+    app = ThinkShelf(client=client, autostart=False)
+    async with app.run_test(size=(120, 32)) as pilot:
+        screen = await open_shell(app, pilot)
+        await open_project(app, pilot, screen)
+        await pilot.press("/", *"attention", "enter")
+        results = screen.query_one("#results-list", ListView)
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if results.children:
+                break
+
+        await pilot.press("d")
+        await pilot.pause()
+
+        assert not isinstance(app.screen, ConfirmScreen)
+        assert client.deleted == []
+
+
+async def test_help_is_built_from_the_pane_hints():
+    app = ThinkShelf(client=FakeClient(), autostart=False)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await open_shell(app, pilot)
+
+        await pilot.press("question_mark")
+        await pilot.pause()
+
+        assert isinstance(app.screen, HelpScreen)
+        text = str(app.screen.query_one("#keys", Static).content)
+        assert "a add" in text
+        assert "ctrl+s save" in text
+        assert "enter read" in text
+        assert "c chat" in text
+        assert "g related" in text
+
+
+async def test_toasts_are_compact():
+    app = ThinkShelf(client=FakeClient(), autostart=False)
+    async with app.run_test(size=(120, 32), notifications=True) as pilot:
+        await open_shell(app, pilot)
+
+        app.notify("Saved")
+        await pilot.pause(0.2)
+
+        toast = app.screen.query_one("Toast")
+        assert toast.outer_size.width <= 36
+        assert toast.size.height == 1
+
+
+async def test_file_dialog_lists_only_supported_files_and_adds_with_copy(tmp_path):
+    (tmp_path / "paper.pdf").write_bytes(b"%PDF-1.7")
+    (tmp_path / "notes.txt").write_text("not a source")
+    app = ThinkShelf(client=FakeClient(), autostart=False)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await open_shell(app, pilot)
+        results: list[AddSourceRequest | None] = []
+        app.push_screen(
+            AddSourceScreen(["paper"], [".pdf"], root=tmp_path),
+            results.append,
+        )
+        await pilot.pause()
+        dialog = app.screen
+        assert isinstance(dialog, AddSourceScreen)
+        tree = dialog.query_one(SourceTree)
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if tree.root.children:
+                break
+
+        assert [str(child.label) for child in tree.root.children] == ["paper.pdf"]
+
+        dialog.query_one(Checkbox).value = True
+        await pilot.press("down", "enter")
+        await pilot.pause()
+
+        assert results == [
+            {"path": str(tmp_path / "paper.pdf"), "source_type": "paper", "copy": True}
+        ]
+
+
+async def test_file_dialog_escape_adds_nothing(tmp_path):
+    app = ThinkShelf(client=FakeClient(), autostart=False)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await open_shell(app, pilot)
+        results: list[AddSourceRequest | None] = []
+        app.push_screen(
+            AddSourceScreen(["paper"], [".pdf"], root=tmp_path),
+            results.append,
+        )
+        await pilot.pause()
+
+        await pilot.press("escape")
+        await pilot.pause()
+
+        assert results == [None]
+
+
+async def test_file_dialog_does_not_add_the_root_folder(tmp_path):
+    app = ThinkShelf(client=FakeClient(), autostart=False)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await open_shell(app, pilot)
+        results: list[AddSourceRequest | None] = []
+        app.push_screen(
+            AddSourceScreen(["paper"], [".pdf"], root=tmp_path),
+            results.append,
+        )
+        await pilot.pause()
+
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert results == []
+
+
+async def test_a_opens_the_file_dialog():
+    app = ThinkShelf(client=FakeClient(), autostart=False)
+    async with app.run_test(size=(120, 32)) as pilot:
+        screen = await open_shell(app, pilot)
+        await open_project(app, pilot, screen)
+
+        await pilot.press("a")
+        await pilot.pause()
+
+        assert isinstance(app.screen, AddSourceScreen)
+
+
+def test_answer_text_styles_only_markers_that_match_the_citations():
+    text = answer_text("A [1] and [2], not [9] or [1, 9].", 2)
+
+    styled = {str(text[span.start : span.end]) for span in text.spans}
+    assert styled == {"[1]", "[2]"}
+
+
+async def test_chat_transport_failure_does_not_crash_the_tui():
+    class FailingChat(FakeClient):
+        @override
+        def chat(self, project_id: str, question: str, request_id: str) -> ChatMessageOut:
+            raise DaemonError("daemon request failed: timeout")
+
+    app = ThinkShelf(client=FailingChat(), autostart=False)
+    async with app.run_test(size=(120, 32)) as pilot:
+        screen = await open_shell(app, pilot)
+        await open_project(app, pilot, screen)
+        await pilot.press("c")
+        chat = screen.query_one(ChatPane)
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if not chat.query_one("#chat-input", Input).disabled:
+                break
+
+        await pilot.press(*"slow answer", "enter")
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if not chat.query_one("#chat-input", Input).disabled:
+                break
+
+        assert isinstance(app.screen, ShellScreen)
+        assert len(app._notifications) > 0
+
+
+async def test_chat_shows_thinking_and_cancel_restores_the_question():
+    class SlowChat(FakeClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self.release = threading.Event()
+            self.cancelled: list[tuple[str, str]] = []
+
+        @override
+        def chat(self, project_id: str, question: str, request_id: str) -> ChatMessageOut:
+            self.chat_questions.append((project_id, question))
+            self.release.wait(timeout=10)
+            raise DaemonError("chat request cancelled")
+
+        @override
+        def cancel_chat(self, project_id: str, request_id: str) -> None:
+            self.cancelled.append((project_id, request_id))
+            self.release.set()
+
+    client = SlowChat()
+    app = ThinkShelf(client=client, autostart=False)
+    async with app.run_test(size=(120, 32)) as pilot:
+        screen = await open_shell(app, pilot)
+        await open_project(app, pilot, screen)
+        await pilot.press("c")
+        chat = screen.query_one(ChatPane)
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if not chat.query_one("#chat-input", Input).disabled:
+                break
+
+        await pilot.press(*"draft question", "enter")
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if chat.query(".chat-status"):
+                break
+        status = chat.query_one(".chat-status", Static)
+        assert "Thinking" in str(status.content)
+
+        await pilot.press("escape")
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if client.cancelled and chat.query_one("#chat-input", Input).value:
+                break
+
+        assert client.cancelled
+        assert chat.query_one("#chat-input", Input).value == "draft question"
+        assert not chat.query(".chat-status")
+        assert not chat.query("#chat-messages > Horizontal")
+
+
+async def test_project_chat_uses_history_and_opens_citations():
+    client = FakeClient()
+    app = ThinkShelf(client=client, autostart=False)
+    async with app.run_test(size=(120, 32)) as pilot:
+        screen = await open_shell(app, pilot)
+        await open_project(app, pilot, screen)
+
+        await pilot.press("c")
+        chat = screen.query_one(ChatPane)
+        assert screen.current_pane == "chat"
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if not chat.query_one("#chat-input", Input).disabled:
+                break
+        await pilot.press(*"explain concept", "enter")
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if client.chat_questions and chat.query(".chat-citations"):
+                break
+
+        assert client.chat_questions == [("p1", "explain concept")]
+        message_rows = list(chat.query("#chat-messages > Horizontal"))
+        assert len(message_rows) == 2
+        assert message_rows[0].has_class("user-message")
+        assert message_rows[1].has_class("assistant-message")
+        assert chat.query_one("#chat-log").styles.padding.right == 2
+        user_bubble, assistant_bubble = (row.children[0] for row in message_rows)
+        assert user_bubble.has_class("chat-bubble")
+        assert assistant_bubble.has_class("chat-bubble")
+        assert user_bubble.styles.background == Color.parse("#141414")
+        assert user_bubble.styles.border_left[0] == "thick"
+        assert assistant_bubble.styles.background.a == 0
+        assert assistant_bubble.styles.border_left[0] == ""
+        body = message_rows[1].query_one(".chat-content", Static).content
+        assert isinstance(body, Text)
+        start = str(body).index("[1]")
+        assert any(span.start == start and span.end == start + 3 for span in body.spans)
+        citations = message_rows[1].query_one(ListView)
+        assert citations.children
+        citations.focus()
+        citations.index = 0
+        await pilot.press("enter")
+        await pilot.pause()
+
+        assert isinstance(app.screen, ReaderScreen)
+        assert app.screen.record["record_id"] == 1
+
+
+async def test_enter_on_a_search_result_opens_its_reader():
     app = ThinkShelf(client=FakeClient(), autostart=False)
     async with app.run_test(size=(120, 32)) as pilot:
         screen = await open_shell(app, pilot)
         await open_project(app, pilot, screen)
         await pilot.press("/", *"attention", "enter")
-        table = screen.query_one("#results-table", DataTable)
+        results = screen.query_one("#results-list", ListView)
         for _ in range(60):
             await pilot.pause(0.05)
-            if table.row_count:
+            if results.children:
                 break
 
         await pilot.press("enter")
         for _ in range(60):
             await pilot.pause(0.05)
-            if table.row_count == 1 and "related material" in str(
+            if isinstance(app.screen, ReaderScreen):
+                break
+
+        assert isinstance(app.screen, ReaderScreen)
+        assert app.screen.record["record_id"] == 1
+        assert app.screen.record["text"] == "Full extracted section text for reading."
+        assert "paper.pdf · p. 4" in str(app.screen.query_one("#reader-meta", Static).content)
+
+
+async def test_g_on_a_search_result_shows_related_material_and_escape_restores():
+    app = ThinkShelf(client=FakeClient(), autostart=False)
+    async with app.run_test(size=(120, 32)) as pilot:
+        screen = await open_shell(app, pilot)
+        await open_project(app, pilot, screen)
+        await pilot.press("/", *"attention", "enter")
+        results = screen.query_one("#results-list", ListView)
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if results.children:
+                break
+
+        await pilot.press("g")
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if len(results.children) == 1 and "related material" in str(
                 screen.query_one("#crumb", Static).content
             ):
                 break
 
-        row = table.get_row("2")
-        assert row[0] == "notes.pdf"
-        assert row[3] == "graph"
-        assert "shares concepts" in str(row[2])
+        row = screen.query_one("#result-2")
+        assert "notes.pdf" in str(row.query_one(".result-meta", Static).content)
+        assert "graph" in str(row.query_one(".result-meta", Static).content)
+        assert "shares entities" in str(row.query_one(".result-excerpt", Static).content)
 
         await pilot.press("escape")
         await pilot.pause()
         assert "results “attention”" in str(screen.query_one("#crumb", Static).content)
-        assert table.get_row("1")[0] == "paper.pdf"
+        assert "paper.pdf" in str(
+            screen.query_one("#result-1").query_one(".result-meta", Static).content
+        )
+
+
+async def test_graph_with_no_neighbours_shows_an_empty_state():
+    class NoRelated(FakeClient):
+        @override
+        def related(self, project_id: str, record_id: int) -> RelatedOut:
+            return {"results": []}
+
+    app = ThinkShelf(client=NoRelated(), autostart=False)
+    async with app.run_test(size=(120, 32)) as pilot:
+        screen = await open_shell(app, pilot)
+        await open_project(app, pilot, screen)
+        await pilot.press("/", *"attention", "enter")
+        results = screen.query_one("#results-list", ListView)
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if results.children:
+                break
+
+        await pilot.press("g")
+        for _ in range(60):
+            await pilot.pause(0.05)
+            if "related material" in str(screen.query_one("#crumb", Static).content):
+                break
+
+        assert len(results.children) == 0
+        assert "No matching records." in str(
+            screen.query_one("#results-empty", Static).content
+        )
 
 
 async def test_settings_pane_preselects_the_saved_discovered_model():
@@ -389,6 +869,8 @@ async def test_settings_pane_preselects_the_saved_discovered_model():
         )
         assert screen.query_one("#small-model", Input).value == "qwen2.5:3b"
         assert screen.query_one("#small-model", Input).disabled is True
+        assert screen.query_one("#small-url", Input).display is False
+        assert screen.query_one("#small-model", Input).display is False
 
 
 async def test_settings_pane_falls_back_to_manual_for_an_undiscovered_model():
@@ -402,8 +884,7 @@ async def test_settings_pane_falls_back_to_manual_for_an_undiscovered_model():
                         "model": "gone:1b",
                         "api_key_env": None,
                     }
-                },
-                "remote_enabled": False,
+                }
             }
 
     app = ThinkShelf(client=Undiscovered(), autostart=False)
@@ -419,6 +900,8 @@ async def test_settings_pane_falls_back_to_manual_for_an_undiscovered_model():
         assert screen.query_one("#small-pick", Select).value == MANUAL
         assert screen.query_one("#small-model", Input).value == "gone:1b"
         assert screen.query_one("#small-model", Input).disabled is False
+        assert screen.query_one("#small-url", Input).display is True
+        assert screen.query_one("#small-model", Input).display is True
 
 
 async def test_choosing_a_model_fills_the_fields_and_manual_unlocks_them():

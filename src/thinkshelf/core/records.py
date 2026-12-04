@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from dataclasses import dataclass
 from typing import Any
@@ -12,19 +11,18 @@ from pydantic import BaseModel, Field, ValidationError
 from thinkshelf.core.db import transaction
 from thinkshelf.core.llm import LLMError, ModelClient
 
-PROMPT_VERSION = "1"
+PROMPT_VERSION = "2"
 BATCH_SIZE = 8
 MAX_SECTION_CHARS = 8000
 
 SYSTEM_PROMPT = """\
 You summarise sections of academic material so they can be found later by search.
 Reply with JSON only, no prose, in exactly this shape:
-{"records": [{"ordinal": <int>, "summary": <string>, "keywords": [<string>]}]}
+{"records": [{"ordinal": <int>, "summary": <string>}]}
 
 Rules:
 - One record per section, using the ordinal given for that section.
 - summary: at most two sentences, faithful to the section, no speculation or advice.
-- keywords: 1 to 5 lower-case concepts actually present in the section.
 - Never invent content that is not in the section.
 """
 
@@ -32,7 +30,6 @@ Rules:
 class RecordDraft(BaseModel):
     ordinal: int
     summary: str = Field(max_length=800)
-    keywords: list[str] = Field(default_factory=list, max_length=8)
 
 
 class RecordBatch(BaseModel):
@@ -143,7 +140,6 @@ def build_records(
                     "ordinal": section.ordinal,
                     "text": section.text,
                     "summary": draft.summary.strip(),
-                    "keywords": [word.strip().lower() for word in draft.keywords if word.strip()],
                     "model": client.role.model,
                     "prompt_version": PROMPT_VERSION,
                 }
@@ -168,15 +164,14 @@ def store_records(
     with transaction(conn):
         for record in records:
             cursor = conn.execute(
-                "INSERT INTO record (source_id, section_id, ordinal, text, summary, keywords, "
-                "model, prompt_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO record (source_id, section_id, ordinal, text, summary, "
+                "model, prompt_version) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     source_id,
                     record["section_id"],
                     record["ordinal"],
                     record["text"],
                     record["summary"],
-                    json.dumps(record["keywords"]),
                     record["model"],
                     record["prompt_version"],
                 ),

@@ -20,7 +20,6 @@ def test_settings_default_to_unconfigured(monkeypatch, tmp_path):
     conn = db.open_app_db(tmp_path / "app.db")
     settings = config.load_settings(conn)
     assert settings.roles() == {"embedding": None, "small": None, "large": None}
-    assert settings.remote_enabled is False
 
 
 def test_settings_round_trip(monkeypatch, tmp_path):
@@ -33,19 +32,19 @@ def test_settings_round_trip(monkeypatch, tmp_path):
         """
     )
     settings = config.load_settings(conn)
+    # The stale remote_enabled key from an older app.db must be ignored, not crash loading.
     assert settings.small == config.ModelRole("http://127.0.0.1:11434/v1", "qwen2.5:3b")
     assert settings.large is None
-    assert settings.remote_enabled is True
 
 
 def test_migrate_is_idempotent(tmp_path):
     conn = db.open_app_db(tmp_path / "app.db")
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
     tables = {
         row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
     }
-    assert {"project", "setting", "job"} <= tables
-    assert db.migrate(conn, db.APP_MIGRATIONS) == 1
+    assert {"project", "setting", "job", "chat_message"} <= tables
+    assert db.migrate(conn, db.APP_MIGRATIONS) == 2
 
 
 def test_job_requires_known_project(tmp_path):
@@ -87,3 +86,22 @@ def test_lm_studio_bare_server_url_uses_its_openai_api(monkeypatch, tmp_path):
     settings = config.load_settings(conn)
 
     assert settings.small == config.ModelRole("http://127.0.0.1:1234/v1", "gemma")
+
+
+def test_index_migration_replaces_the_keyword_graph(tmp_path):
+    conn = db.connect(tmp_path / "index.db")
+    db.migrate(
+        conn,
+        {1: db.INDEX_SCHEMA_V1, 2: db.INDEX_SCHEMA_V2, 3: db.INDEX_SCHEMA_V3},
+    )
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+
+    db.migrate(conn, db.INDEX_MIGRATIONS)
+
+    tables = {
+        row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    assert {"entity", "record_entity", "relationship", "record_graph"} <= tables
+    assert "concept" not in tables
+    assert "record_concept" not in tables
+    conn.close()

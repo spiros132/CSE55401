@@ -43,9 +43,20 @@ def finish(conn: sqlite3.Connection, job_id: int, error: str | None = None) -> N
         )
 
 
+MAX_ATTEMPTS = 3
+
+
 def requeue_stale(conn: sqlite3.Connection) -> int:
-    """Any 'running' job at startup is orphaned: this daemon holds the exclusive lock."""
+    """Any 'running' job at startup is orphaned: this daemon holds the exclusive lock.
+
+    A job that keeps taking the daemon down with it is given up on instead of looping.
+    """
     with db.transaction(conn):
+        conn.execute(
+            "UPDATE job SET state = 'failed', error = ?, finished_at = ? "
+            "WHERE state = 'running' AND attempts >= ?",
+            (f"gave up after {MAX_ATTEMPTS} interrupted attempts", utcnow(), MAX_ATTEMPTS),
+        )
         return conn.execute(
             "UPDATE job SET state = 'pending', started_at = NULL, heartbeat_at = NULL "
             "WHERE state = 'running'"
@@ -54,3 +65,13 @@ def requeue_stale(conn: sqlite3.Connection) -> int:
 
 def pending_count(conn: sqlite3.Connection) -> int:
     return int(conn.execute("SELECT count(*) FROM job WHERE state = 'pending'").fetchone()[0])
+
+
+def cancel_pending(conn: sqlite3.Connection, project_id: str, source_id: str) -> None:
+    """Drop queued work for a deleted source; an in-flight job fails on the missing row."""
+    with db.transaction(conn):
+        conn.execute(
+            "DELETE FROM job WHERE project_id = ? AND state = 'pending' "
+            "AND json_extract(payload, '$.source_id') = ?",
+            (project_id, source_id),
+        )

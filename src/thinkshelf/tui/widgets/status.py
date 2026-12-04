@@ -33,6 +33,6 @@ def summary(health: HealthOut | None) -> str:
     if health is None:
         return "connecting…"
     configured = [name for name, info in health["models"].items() if info["configured"]]
-    scope = "REMOTE" if health["remote_enabled"] else "local"
+    # Remote providers are not supported yet, so the scope is always local (FR-23, FR-24).
     models = "models: none configured" if not configured else f"models: {len(configured)}/3"
-    return f"{scope} · {models} · {health['data_dir']}"
+    return f"local · {models}"

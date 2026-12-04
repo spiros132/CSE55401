@@ -1,13 +1,13 @@
-"""Model roles as a pane: discovered models, manual fallback, remote switch (FR-19, FR-23)."""
+"""Model roles as a pane: discovered models, manual fallback (FR-19)."""
 
 from __future__ import annotations
 
-from typing import override
+from typing import ClassVar, override
 
 from textual import work
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, Input, Label, Select, Static, Switch
+from textual.widgets import Button, Input, Label, Select, Static
 
 from thinkshelf.tui.client import DaemonError
 from thinkshelf.tui.panes.base import BasePane
@@ -23,9 +23,40 @@ class SettingsPane(BasePane):
         ("c", "check", "Check"),
         ("r", "rescan", "Rescan"),
     ]
+    HINTS: ClassVar[str] = "tab fields · ctrl+s save · c check · r rescan · esc sources"
+    DEFAULT_CSS = """
+    SettingsPane {
+        height: 1fr;
+        overflow-y: auto;
+    }
 
-    _info: ProvidersOut = {"providers": [], "roles": {"embedding": [], "small": [], "large": []}}
+    #roles {
+        height: auto;
+    }
+    
+    #roles Select {
+        margin-bottom: 1;
+    }
 
+    #roles Label {
+        padding: 0 1;
+    }
+
+    #buttons {
+        height: auto;
+        margin-top: 1;
+    }
+
+    #notice {
+        color: $text-muted;
+        padding: 1 1;
+    }
+    """
+
+    _info: ProvidersOut = {
+        "providers": [],
+        "roles": {"embedding": [], "small": [], "large": []},
+    }
 
     @override
     def compose(self) -> ComposeResult:
@@ -45,16 +76,10 @@ class SettingsPane(BasePane):
                     disabled=True,
                 )
                 yield Input(placeholder="Model name", id=f"{role}-model", disabled=True)
-        yield Label("Enable remote providers")
-        yield Switch(id="remote")
         with Horizontal(id="buttons"):
             yield Button("Save", variant="primary", id="save")
             yield Button("Check models", id="check")
             yield Button("Rescan providers", id="rescan")
-        yield Static(
-            "Models come from providers already running on this machine; scanning only lists them.",
-            id="notice",
-        )
 
     def on_mount(self) -> None:
         self._load()
@@ -75,9 +100,14 @@ class SettingsPane(BasePane):
             return self.app.client.get_providers()
         except DaemonError as exc:
             self.app.call_from_thread(
-                self.app.notify, f"model discovery unavailable: {exc}", severity="warning"
+                self.app.notify,
+                f"model discovery unavailable: {exc}",
+                severity="warning",
             )
-            return {"providers": [], "roles": {"embedding": [], "small": [], "large": []}}
+            return {
+                "providers": [],
+                "roles": {"embedding": [], "small": [], "large": []},
+            }
 
     def _show(self, info: ProvidersOut, settings: SettingsOut) -> None:
         self._info = info
@@ -89,7 +119,6 @@ class SettingsPane(BasePane):
                 self.query_one(f"#{role}-model", Input).value = saved["model"]
                 wanted = (saved["base_url"], saved["model"])
             self._fill(role, wanted)
-        self.query_one("#remote", Switch).value = settings["remote_enabled"]
 
     def _options(self, role: Role) -> list[tuple[str, object]]:
         options: list[tuple[str, object]] = []
@@ -115,7 +144,10 @@ class SettingsPane(BasePane):
         values = [value for _, value in options]
         if wanted in values:
             select.value = wanted
-        elif any(self.query_one(f"#{role}-{field}", Input).value for field in ("url", "model")):
+        elif any(
+            self.query_one(f"#{role}-{field}", Input).value
+            for field in ("url", "model")
+        ):
             select.value = MANUAL
         else:
             select.clear()
@@ -129,11 +161,13 @@ class SettingsPane(BasePane):
         if isinstance(choice, tuple):
             url.value, model.value = choice
         url.disabled = model.disabled = not manual
+        url.display = model.display = manual
 
     def on_select_changed(self, event: Select.Changed) -> None:
         if event.select.id and event.select.id.endswith("-pick"):
             self._sync(event.select.id.removesuffix("-pick"))
 
+    @override
     def focus_first(self) -> None:
         self.query_one(f"#{ROLE_NAMES[0]}-pick", Select).focus()
 
@@ -179,15 +213,17 @@ class SettingsPane(BasePane):
         except ValueError as exc:
             self.app.notify(str(exc), severity="error")
             return
-        self._save(roles, self.query_one("#remote", Switch).value)
+        self._save(roles)
 
     @work(thread=True, exclusive=True)
-    def _save(self, roles: dict[str, dict[str, str]], remote_enabled: bool) -> None:
+    def _save(self, roles: dict[str, dict[str, str]]) -> None:
         try:
-            self.app.client.save_settings(roles, remote_enabled)
+            self.app.client.save_settings(roles)
+            health = self.app.client.health()
         except DaemonError as exc:
             self.app.call_from_thread(self.app.notify, str(exc), severity="error")
             return
+        self.app.call_from_thread(self.app.set_health, health)
         self.app.call_from_thread(self.app.notify, "Model settings saved.")
 
     def action_check(self) -> None:
@@ -203,7 +239,7 @@ class SettingsPane(BasePane):
         self.app.call_from_thread(self._show_check, health)
 
     def _show_check(self, health: HealthOut) -> None:
-        self.app.health = health
+        self.app.set_health(health)
         states = []
         failed = False
         for role, info in health["models"].items():
@@ -221,7 +257,9 @@ class SettingsPane(BasePane):
                 states.append(f"{role}: endpoint reachable, model not verified")
                 failed = True
         self.app.notify(
-            " · ".join(states), severity="error" if failed else "information", timeout=12
+            "\n".join(states),
+            severity="error" if failed else "information",
+            timeout=5,
         )
 
     def on_button_pressed(self, event: Button.Pressed) -> None:

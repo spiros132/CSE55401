@@ -1,16 +1,30 @@
 """API + worker: import a real PDF and watch it reach 'indexed' (FR-1, FR-9)."""
 
+import json
 import time
+from pathlib import Path
 from typing import Any
 
 import pymupdf
 import pytest
+from docx import Document
+from pptx import Presentation
 from fastapi.testclient import TestClient
 
 from tests.support.stub_model import StubModel, serve
 from thinkshelf import paths
-from thinkshelf.core import db
+from thinkshelf.core import db, pipeline, sources
 from thinkshelf.daemon.app import create_app
+
+# Nothing listens on the discard port, so a role pointed here is "the server is down".
+DEAD_ENDPOINT = "http://127.0.0.1:9/v1"
+
+
+def replace_role(client: TestClient, role: str, value: dict[str, Any] | None) -> None:
+    """Re-save the current settings with one model role replaced."""
+    roles: dict[str, Any] = client.get("/settings").json()["roles"]
+    roles[role] = value
+    assert client.put("/settings", json={"roles": roles}).status_code == 200
 
 
 def make_pdf(path, pages=("first page", "second page")) -> str:
@@ -59,6 +73,19 @@ def wait_until_indexed(
     raise AssertionError(f"import did not finish: {sources}")
 
 
+def wait_for_source(
+    client: TestClient, project_id: str, source_id: str, timeout: float = 15.0
+) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        sources = client.get(f"/projects/{project_id}/sources").json()["sources"]
+        source = next((row for row in sources if row["id"] == source_id), None)
+        if source is not None and source["status"] not in {"pending", "processing"}:
+            return source
+        time.sleep(0.05)
+    raise AssertionError(f"source {source_id} did not finish")
+
+
 def wait_until_done(
     client: TestClient, project_id: str, timeout: float = 15.0
 ) -> dict[str, Any]:
@@ -98,6 +125,55 @@ def test_pdf_reaches_indexed_with_sections(client, tmp_path):
     assert [section["page_no"] for section in detail["sections"]] == [1, 2]
 
 
+def test_markdown_text_docx_and_slides_reach_indexed(client, tmp_path):
+    client, _ = client
+    project = client.post("/projects", json={"name": "Mixed materials"}).json()
+
+    markdown = tmp_path / "ideas.md"
+    markdown.write_text("# Graph ideas\n\nConcept links help retrieval.")
+    plain = tmp_path / "meeting.txt"
+    plain.write_text("Meeting notes about evaluation.")
+    word_path = tmp_path / "paper.docx"
+    word = Document()
+    word.add_heading("Ablation study", level=1)
+    word.add_paragraph("The result improves recall.")
+    word.save(word_path)
+    slides_path = tmp_path / "talk.pptx"
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[1])
+    slide.shapes.title.text = "Attention"
+    slide.placeholders[1].text = "Heads encode useful features."
+    slide.notes_slide.notes_text_frame.text = "Compare the ablation results."
+    presentation.slides.add_slide(presentation.slide_layouts[6])
+    presentation.save(slides_path)
+
+    expected = {
+        markdown: "Concept links help retrieval.",
+        plain: "Meeting notes about evaluation.",
+        word_path: "The result improves recall.",
+        slides_path: "Compare the ablation results.",
+    }
+    source_ids: dict[Path, str] = {}
+    for path, phrase in expected.items():
+        added = client.post(
+            f"/projects/{project['id']}/sources",
+            json={"paths": [str(path)], "source_type": "course_material"},
+        ).json()["added"][0]
+        source_ids[path] = added["id"]
+        source = wait_for_source(client, project["id"], added["id"])
+        assert source["status"] == "indexed"
+        detail = client.get(
+            f"/projects/{project['id']}/sources/{source['id']}"
+        ).json()
+        assert phrase in "\n".join(section["text"] for section in detail["sections"])
+
+    slide_detail = client.get(
+        f"/projects/{project['id']}/sources/{source_ids[slides_path]}"
+    ).json()
+    assert slide_detail["sections"][1]["has_text"] == 0
+    assert slide_detail["sections"][1]["image_path"] == str(slides_path)
+
+
 def test_broken_pdf_is_marked_failed_with_error(client, tmp_path):
     client, _ = client
     project = client.post("/projects", json={"name": "Broken"}).json()
@@ -126,6 +202,39 @@ def test_retry_after_failure_reindexes(client, tmp_path):
     retried = wait_until_indexed(client, project["id"])
     assert retried["status"] == "indexed"
     assert retried["section_count"] == 1
+
+
+def test_deleting_a_source_removes_it_from_the_project(client, tmp_path):
+    client, _ = client
+    project = client.post("/projects", json={"name": "Delete"}).json()
+    pdf = make_pdf(tmp_path / "paper.pdf")
+    client.post(f"/projects/{project['id']}/sources", json={"paths": [pdf]})
+    source = wait_until_indexed(client, project["id"])
+
+    response = client.delete(f"/projects/{project['id']}/sources/{source['id']}")
+
+    assert response.status_code == 204
+    assert client.get(f"/projects/{project['id']}/sources").json()["sources"] == []
+    assert client.delete(f"/projects/{project['id']}/sources/{source['id']}").status_code == 404
+    result = client.post(f"/projects/{project['id']}/search", json={"query": "page"}).json()
+    assert result["results"] == []
+
+
+def test_copy_lands_in_the_project_and_is_removed_with_the_source(client, tmp_path):
+    client, _ = client
+    project = client.post("/projects", json={"name": "Copied"}).json()
+    pdf = make_pdf(tmp_path / "paper.pdf")
+
+    response = client.post(
+        f"/projects/{project['id']}/sources", json={"paths": [pdf], "copy_into": True}
+    )
+
+    source = response.json()["added"][0]
+    assert source["path"].startswith(str(paths.project_dir(project["id"])))
+    assert (tmp_path / "paper.pdf").exists()
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+    assert client.delete(f"/projects/{project['id']}/sources/{source['id']}").status_code == 204
+    assert not Path(source["path"]).exists()
 
 
 def test_projects_are_isolated(client, tmp_path):
@@ -275,10 +384,141 @@ def test_related_material_is_cited_and_explained(client, tmp_path):
     assert response.status_code == 200
     related = response.json()["results"][0]
     assert related["page_no"] == 2
-    assert related["excerpt"].startswith("shares concepts:")
+    assert related["excerpt"].startswith("shares entities:")
     assert related["matched"] == "graph"
     assert related["source_name"] == "retrieval.pdf"
     assert client.get(f"/projects/{project['id']}/records/9999/related").status_code == 404
+
+
+def test_related_with_no_neighbours_is_an_empty_result(client, tmp_path):
+    client, _ = client
+    project = client.post("/projects", json={"name": "No related records"}).json()
+    pdf = make_pdf(tmp_path / "solo.pdf", ["A unique section has no connected concept."])
+    client.post(f"/projects/{project['id']}/sources", json={"paths": [pdf]})
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+    hit = client.post(
+        f"/projects/{project['id']}/search", json={"query": "unique section"}
+    ).json()["results"][0]
+
+    response = client.get(f"/projects/{project['id']}/records/{hit['record_id']}/related")
+
+    assert response.status_code == 200
+    assert response.json()["results"] == []
+
+
+def test_record_detail_returns_the_full_selected_section(client, tmp_path):
+    client, _ = client
+    project = client.post("/projects", json={"name": "Reader"}).json()
+    pdf = make_pdf(tmp_path / "reader.pdf", ["first section text", "second section full text"])
+    client.post(f"/projects/{project['id']}/sources", json={"paths": [pdf]})
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+    hit = client.post(
+        f"/projects/{project['id']}/search", json={"query": "second section"}
+    ).json()["results"][0]
+
+    detail = client.get(f"/projects/{project['id']}/records/{hit['record_id']}")
+
+    assert detail.status_code == 200
+    assert detail.json()["text"] == "second section full text"
+    assert detail.json()["page_no"] == 2
+    assert detail.json()["source_name"] == "reader.pdf"
+    assert client.get(f"/projects/{project['id']}/records/99999").status_code == 404
+
+
+def test_chat_uses_project_evidence_and_saves_cited_history(client, tmp_path):
+    client, model = client
+    project = client.post("/projects", json={"name": "Chat"}).json()
+    pdf = make_pdf(tmp_path / "chat.pdf", ["Attention is the key idea in this project."])
+    client.post(f"/projects/{project['id']}/sources", json={"paths": [pdf]})
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+
+    response = client.post(
+        f"/projects/{project['id']}/chat", json={"question": "What is attention?"}
+    )
+
+    assert response.status_code == 200
+    message = response.json()
+    assert message["role"] == "assistant"
+    assert "[1]" in message["content"]
+    assert message["model"] == "stub-small"
+    assert message["citations"][0]["source_name"] == "chat.pdf"
+    assert message["citations"][0]["page_no"] == 1
+    history = client.get(f"/projects/{project['id']}/chat").json()["messages"]
+    assert [entry["role"] for entry in history] == ["user", "assistant"]
+    assert history[1]["citations"] == message["citations"]
+    assert model.last_chat is not None
+    evidence_ids = {record["record_id"] for record in model.last_chat["evidence"]}
+    assert model.last_chat["relationships"]
+    assert all(item["record_id"] in evidence_ids for item in model.last_chat["relationships"])
+    assert model.chat_calls >= 2  # indexing plus the answer
+
+
+def test_relationship_extraction_failure_does_not_fail_indexing(client, tmp_path):
+    client, model = client
+    model.bad_graph = True
+    project = client.post("/projects", json={"name": "Bad graph"}).json()
+    pdf = make_pdf(tmp_path / "graph.pdf", ["Relationship extraction may fail."])
+    client.post(f"/projects/{project['id']}/sources", json={"paths": [pdf]})
+
+    source = wait_until_done(client, project["id"])
+
+    assert source["status"] == "indexed"
+    index = db.open_index_db(project["id"])
+    try:
+        assert index.execute("SELECT count(*) FROM relationship").fetchone()[0] == 0
+        status = index.execute("SELECT status FROM record_graph").fetchone()
+        assert status is not None
+        assert status["status"] == "failed"
+    finally:
+        index.close()
+
+
+def test_chat_reports_insufficient_evidence_without_calling_the_answer_model(client):
+    client, model = client
+    project = client.post("/projects", json={"name": "Empty chat"}).json()
+
+    response = client.post(
+        f"/projects/{project['id']}/chat", json={"question": "What is missing?"}
+    )
+
+    assert response.status_code == 200
+    message = response.json()
+    assert "enough evidence" in message["content"]
+    assert message["model"] is None
+    assert message["citations"] == []
+    assert model.chat_calls == 0
+    assert len(client.get(f"/projects/{project['id']}/chat").json()["messages"]) == 2
+
+
+def test_cancelled_chat_request_is_not_saved(client):
+    client, _ = client
+    project = client.post("/projects", json={"name": "Cancelled chat"}).json()
+
+    assert client.post(f"/projects/{project['id']}/chat/req-1/cancel").status_code == 204
+    response = client.post(
+        f"/projects/{project['id']}/chat",
+        json={"question": "Will this be saved?", "request_id": "req-1"},
+    )
+
+    assert response.status_code == 409
+    assert client.get(f"/projects/{project['id']}/chat").json()["messages"] == []
+
+
+def test_chat_rejects_citations_outside_retrieved_evidence(client, tmp_path):
+    client, model = client
+    project = client.post("/projects", json={"name": "Invalid citation"}).json()
+    pdf = make_pdf(tmp_path / "citation.pdf", ["Evidence is available here."])
+    client.post(f"/projects/{project['id']}/sources", json={"paths": [pdf]})
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+    model.bad_chat_citation = True
+
+    response = client.post(
+        f"/projects/{project['id']}/chat", json={"question": "What is evidenced?"}
+    )
+
+    assert response.status_code == 502
+    assert "not retrieved" in response.json()["detail"]
+    assert client.get(f"/projects/{project['id']}/chat").json()["messages"] == []
 
 
 def test_search_filters_by_source_type(client, tmp_path):
@@ -312,7 +552,7 @@ def test_search_filters_by_source_type(client, tmp_path):
     assert {row["source_type"] for row in result["results"]} == {"other"}
 
 
-def test_invalid_model_records_are_flagged_and_not_indexed(client, tmp_path):
+def test_invalid_model_records_are_flagged_and_the_source_fails(client, tmp_path):
     client, model = client
     model.reject_json = True
     project = client.post("/projects", json={"name": "Bad records"}).json()
@@ -321,7 +561,8 @@ def test_invalid_model_records_are_flagged_and_not_indexed(client, tmp_path):
     client.post(f"/projects/{project['id']}/sources", json={"paths": [pdf]})
     source = wait_until_done(client, project["id"])
 
-    assert source["status"] == "partial"
+    # No valid record at all is a failure; "partial" would hide that nothing was indexed.
+    assert source["status"] == "failed"
     assert "produced no valid record" in source["error"]
     assert (
         client.post(f"/projects/{project['id']}/search", json={"query": "valid source"}).json()[
@@ -331,24 +572,14 @@ def test_invalid_model_records_are_flagged_and_not_indexed(client, tmp_path):
     )
 
 
-def test_remote_model_requires_explicit_opt_in(client):
+def test_remote_model_is_rejected(client):
     client, _ = client
     denied = client.put(
         "/settings",
         json={"roles": {"small": {"base_url": "https://example.com/v1", "model": "cloud"}}},
     )
     assert denied.status_code == 400
-    assert "enable the remote provider" in denied.json()["detail"]
-
-    allowed = client.put(
-        "/settings",
-        json={
-            "roles": {"small": {"base_url": "https://example.com/v1", "model": "cloud"}},
-            "remote_enabled": True,
-        },
-    )
-    assert allowed.status_code == 200
-    assert allowed.json()["remote_enabled"] is True
+    assert "only local providers are supported" in denied.json()["detail"]
 
 
 def test_changed_source_replaces_its_derived_indexes(client, tmp_path):
@@ -371,5 +602,200 @@ def test_changed_source_replaces_its_derived_indexes(client, tmp_path):
         assert index.execute("SELECT count(*) FROM record").fetchone()[0] == 1
         assert index.execute("SELECT count(*) FROM record_fts").fetchone()[0] == 1
         assert index.execute("SELECT count(*) FROM vec_record").fetchone()[0] == 1
+        assert index.execute("SELECT count(*) FROM relationship").fetchone()[0] == 1
+        assert index.execute("SELECT count(*) FROM record_graph").fetchone()[0] == 1
     finally:
         index.close()
+
+
+def test_search_and_chat_fall_back_to_lexical_when_the_embedding_server_is_down(client, tmp_path):
+    client, _ = client
+    project = client.post("/projects", json={"name": "Embedding down"}).json()
+    client.post(
+        f"/projects/{project['id']}/sources",
+        json={"paths": [make_pdf(tmp_path / "down.pdf", ["Sparse attention reduces memory."])]},
+    )
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+    replace_role(client, "embedding", {"base_url": DEAD_ENDPOINT, "model": "stub-embed"})
+
+    result = client.post(f"/projects/{project['id']}/search", json={"query": "sparse"}).json()
+    response = client.post(
+        f"/projects/{project['id']}/chat", json={"question": "What reduces memory?"}
+    )
+
+    assert result["semantic_used"] is False
+    assert [hit["matched"] for hit in result["results"]] == ["lexical"]
+    assert response.status_code == 200
+    assert response.json()["citations"][0]["source_name"] == "down.pdf"
+
+
+def test_failed_records_are_not_reported_indexed_without_an_embedding_model(client, tmp_path):
+    client, model = client
+    model.reject_json = True
+    replace_role(client, "embedding", None)
+    project = client.post("/projects", json={"name": "Lexical only"}).json()
+    client.post(
+        f"/projects/{project['id']}/sources",
+        json={"paths": [make_pdf(tmp_path / "rejected.pdf", ["Valid text, invalid output."])]},
+    )
+
+    source = wait_until_done(client, project["id"])
+
+    assert source["status"] == "failed"
+    assert "produced no valid record" in source["error"]
+
+
+def test_unexpected_job_error_fails_the_source_instead_of_leaving_it_processing(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("THINKSHELF_DATA_DIR", str(tmp_path / "store"))
+    app = db.open_app_db()
+    index = db.open_index_db("proj1")
+    app.execute(
+        "INSERT INTO project (id, name, created_at, updated_at) VALUES ('proj1', 'p', 'now', 'now')"
+    )
+    source = sources.add_sources(app, index, "proj1", [make_pdf(tmp_path / "a.pdf")], "paper")[
+        "added"
+    ][0]
+
+    def explode(project_id: str, payload: dict[str, Any]) -> None:
+        raise ValueError("unexpected")
+
+    monkeypatch.setitem(pipeline.HANDLERS, pipeline.IMPORT, explode)
+    with pytest.raises(ValueError, match="unexpected"):
+        pipeline.run(
+            {
+                "project_id": "proj1",
+                "kind": pipeline.IMPORT,
+                "payload": json.dumps({"source_id": source["id"]}),
+            }
+        )
+
+    settled = sources.get_source(index, source["id"])
+    assert settled is not None
+    assert settled["status"] == "failed"
+    assert "unexpected" in settled["error"]
+    index.close()
+    app.close()
+
+
+def test_retry_during_a_model_outage_keeps_the_existing_records(client, tmp_path):
+    client, _ = client
+    small = client.get("/settings").json()["roles"]["small"]
+    project = client.post("/projects", json={"name": "Outage"}).json()
+    added = client.post(
+        f"/projects/{project['id']}/sources",
+        json={"paths": [make_pdf(tmp_path / "keep.pdf", ["first page", "second page"])]},
+    ).json()["added"][0]
+    assert wait_for_source(client, project["id"], added["id"])["status"] == "indexed"
+    replace_role(client, "small", {"base_url": DEAD_ENDPOINT, "model": "stub-small"})
+
+    client.post(f"/projects/{project['id']}/sources/{added['id']}/retry")
+    settled = wait_for_source(client, project["id"], added["id"])
+
+    assert settled["status"] == "partial"
+    assert "kept 2 existing records" in settled["error"]
+    results = client.post(f"/projects/{project['id']}/search", json={"query": "page"}).json()
+    assert len(results["results"]) == 2
+
+    replace_role(client, "small", small)
+    client.post(f"/projects/{project['id']}/sources/{added['id']}/retry")
+    assert wait_for_source(client, project["id"], added["id"])["status"] == "indexed"
+
+
+def test_chat_rejects_a_citation_marker_without_a_matching_citation(client, tmp_path):
+    client, model = client
+    project = client.post("/projects", json={"name": "Dangling marker"}).json()
+    client.post(
+        f"/projects/{project['id']}/sources",
+        json={"paths": [make_pdf(tmp_path / "marker.pdf", ["Evidence is available here."])]},
+    )
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+    model.bad_marker = True
+
+    response = client.post(
+        f"/projects/{project['id']}/chat", json={"question": "What is evidenced?"}
+    )
+
+    assert response.status_code == 502
+    assert "no matching citation" in response.json()["detail"]
+    assert client.get(f"/projects/{project['id']}/chat").json()["messages"] == []
+
+
+def test_readding_an_indexed_file_as_another_type_reclassifies_it(client, tmp_path):
+    client, _ = client
+    project = client.post("/projects", json={"name": "Reclassify"}).json()
+    pdf = make_pdf(tmp_path / "typed.pdf", ["Classification can change."])
+    client.post(
+        f"/projects/{project['id']}/sources", json={"paths": [pdf], "source_type": "paper"}
+    )
+    assert wait_until_done(client, project["id"])["status"] == "indexed"
+
+    response = client.post(
+        f"/projects/{project['id']}/sources", json={"paths": [pdf], "source_type": "meeting_note"}
+    ).json()
+
+    assert response["added"] == []
+    assert response["skipped"][0]["source_type"] == "meeting_note"
+    rows = client.get(f"/projects/{project['id']}/sources").json()["sources"]
+    assert [row["source_type"] for row in rows] == ["meeting_note"]
+
+
+def test_changing_the_embedding_model_reembeds_every_source(client, tmp_path):
+    client, _ = client
+    project = client.post("/projects", json={"name": "New embedder"}).json()
+    for name in ("one.pdf", "two.pdf"):
+        client.post(f"/projects/{project['id']}/sources", json={"paths": [make_pdf(tmp_path / name)]})
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        rows = client.get(f"/projects/{project['id']}/sources").json()["sources"]
+        if len(rows) == 2 and all(row["status"] == "indexed" for row in rows):
+            break
+        time.sleep(0.05)
+    assert len(rows) == 2 and all(row["status"] == "indexed" for row in rows)
+    embedding = client.get("/settings").json()["roles"]["embedding"]
+
+    replace_role(client, "embedding", {**embedding, "model": "stub-embed-2"})
+
+    stored: tuple[Any, int] = (None, 0)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        index = db.open_index_db(project["id"])
+        try:
+            row = index.execute("SELECT value FROM meta WHERE key = 'embedding_model'").fetchone()
+            stored = (
+                row[0] if row else None,
+                index.execute("SELECT count(*) FROM vec_record").fetchone()[0],
+            )
+            records = index.execute("SELECT count(*) FROM record").fetchone()[0]
+        finally:
+            index.close()
+        if stored == ("stub-embed-2", records):
+            break
+        time.sleep(0.05)
+    assert stored == ("stub-embed-2", records)
+
+
+def test_lexical_search_understands_korean_and_accented_words(client, tmp_path):
+    client, _ = client
+    replace_role(client, "embedding", None)
+    project = client.post("/projects", json={"name": "Non-ASCII"}).json()
+    note = tmp_path / "korean.md"
+    note.write_text("이 모델은 성능이 좋다\n", encoding="utf-8")
+    letter = tmp_path / "letter.txt"
+    letter.write_text("the café naïve approach\n", encoding="utf-8")
+    for path in (note, letter):
+        added = client.post(
+            f"/projects/{project['id']}/sources",
+            json={"paths": [str(path)], "source_type": "personal_note"},
+        ).json()["added"][0]
+        assert wait_for_source(client, project["id"], added["id"])["status"] == "indexed"
+
+    korean = client.post(f"/projects/{project['id']}/search", json={"query": "모델"}).json()
+    accented = client.post(f"/projects/{project['id']}/search", json={"query": "café"}).json()
+
+    assert korean["semantic_used"] is False
+    assert korean["results"][0]["matched"] == "lexical"
+    assert korean["results"][0]["source_name"] == "korean.md"
+    assert accented["results"][0]["matched"] == "lexical"
+    assert accented["results"][0]["source_name"] == "letter.txt"

@@ -4,14 +4,24 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from thinkshelf.core.extract.docx import extract_docx
 from thinkshelf.core.extract.pdf import extract_pdf
+from thinkshelf.core.extract.pptx import extract_pptx
+from thinkshelf.core.extract.text import extract_text
 from thinkshelf.core.models import Section
 
-EXTRACTOR_VERSION = "2"
+EXTRACTOR_VERSION = "3"
 
-SUPPORTED_SUFFIXES = frozenset({".pdf"})
+SUPPORTED_SUFFIXES = frozenset({".docx", ".md", ".markdown", ".pdf", ".pptx", ".txt"})
 
-_EXTRACTORS = {".pdf": extract_pdf}
+_EXTRACTORS = {
+    ".docx": extract_docx,
+    ".md": extract_text,
+    ".markdown": extract_text,
+    ".pdf": extract_pdf,
+    ".pptx": extract_pptx,
+    ".txt": extract_text,
+}
 
 
 def extract(path: Path) -> list[Section]:

@@ -28,10 +28,10 @@ def is_local_endpoint(base_url: str) -> bool:
     return host in LOCAL_HOSTS
 
 
-def check_endpoint(base_url: str, remote_enabled: bool) -> None:
-    if not remote_enabled and not is_local_endpoint(base_url):
+def check_endpoint(base_url: str) -> None:
+    if not is_local_endpoint(base_url):
         raise RemoteProviderBlocked(
-            f"{base_url} is not a local endpoint; enable the remote provider first"
+            f"{base_url} is not a local endpoint; only local providers are supported"
         )
 
 
@@ -58,14 +58,16 @@ class Settings:
     embedding: ModelRole | None = None
     small: ModelRole | None = None
     large: ModelRole | None = None
-    remote_enabled: bool = False
 
     def roles(self) -> dict[Role, ModelRole | None]:
         return {name: getattr(self, name) for name in ROLES}
 
 
 def load_settings(conn: sqlite3.Connection) -> Settings:
-    stored = {row["key"]: row["value"] for row in conn.execute("SELECT key, value FROM setting")}
+    stored = {
+        row["key"]: row["value"]
+        for row in conn.execute("SELECT key, value FROM setting")
+    }
     try:
         raw_roles = json.loads(stored.get("model_roles", "{}"))
     except json.JSONDecodeError:
@@ -77,18 +79,15 @@ def load_settings(conn: sqlite3.Connection) -> Settings:
         for name in ROLES
         if isinstance(raw_roles.get(name), dict)
     }
-    return Settings(**known, remote_enabled=stored.get("remote_enabled") == "true")
+    return Settings(**known)
 
 
 def save_settings(conn: sqlite3.Connection, settings: Settings) -> None:
-    """Persist roles and the remote flag; endpoints are validated by the caller."""
+    """Persist roles; endpoints are validated by the caller."""
     roles = {name: role for name in ROLES if (role := getattr(settings, name))}
     payload = {name: role.__dict__ for name, role in roles.items()}
     with conn:
-        for key, value in (
-            ("model_roles", json.dumps(payload)),
-            ("remote_enabled", "true" if settings.remote_enabled else "false"),
-        ):
+        for key, value in (("model_roles", json.dumps(payload)),):
             conn.execute(
                 "INSERT INTO setting (key, value) VALUES (?, ?) "
                 "ON CONFLICT (key) DO UPDATE SET value = excluded.value",

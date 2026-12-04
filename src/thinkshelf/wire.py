@@ -84,6 +84,44 @@ class RelatedOut(TypedDict):
     results: list[SearchHit]
 
 
+class RecordDetail(TypedDict):
+    record_id: int
+    source_id: str
+    source_name: str
+    source_type: SourceType
+    path: str
+    page_no: int | None
+    title: str
+    text: str
+    summary: str
+    model: str
+
+
+class ChatCitation(TypedDict):
+    record_id: int
+    source_name: str
+    source_type: SourceType
+    path: str
+    page_no: int | None
+    title: str
+
+
+ChatRole = Literal["user", "assistant"]
+
+
+class ChatMessageOut(TypedDict):
+    id: int
+    role: ChatRole
+    content: str
+    created_at: str
+    model: str | None
+    citations: list[ChatCitation]
+
+
+class ChatMessagesOut(TypedDict):
+    messages: list[ChatMessageOut]
+
+
 class ProjectsOut(TypedDict):
     projects: list[ProjectOut]
 
@@ -112,9 +150,9 @@ class HealthOut(TypedDict):
     status: str
     version: str
     data_dir: str
-    remote_enabled: bool
     models: dict[Role, ModelProbe]
     source_types: list[SourceType]
+    extensions: list[str]
 
 
 class RoleOut(TypedDict):
@@ -125,7 +163,6 @@ class RoleOut(TypedDict):
 
 class SettingsOut(TypedDict):
     roles: dict[Role, RoleOut | None]
-    remote_enabled: bool
 
 
 class DiscoveredModel(TypedDict):
