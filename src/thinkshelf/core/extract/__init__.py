@@ -29,5 +29,7 @@ def extract(path: Path) -> list[Section]:
     try:
         extractor = _EXTRACTORS[path.suffix.lower()]
     except KeyError:
-        raise ValueError(f"unsupported file type: {path.suffix or 'no extension'}") from None
+        raise ValueError(
+            f"unsupported file type: {path.suffix or 'no extension'}"
+        ) from None
     return extractor(path)

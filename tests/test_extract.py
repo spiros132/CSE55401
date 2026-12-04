@@ -20,7 +20,9 @@ def make_pdf(path, pages: list[str]) -> str:
 
 
 def test_pdf_sections_carry_page_numbers_and_text(tmp_path):
-    make_pdf(tmp_path / "two.pdf", ["Introduction to sparse attention", "Results and limits"])
+    make_pdf(
+        tmp_path / "two.pdf", ["Introduction to sparse attention", "Results and limits"]
+    )
 
     sections = extract_pdf(tmp_path / "two.pdf")
 
@@ -46,7 +48,9 @@ def test_headings_stay_on_their_page_as_markdown(tmp_path):
     page.insert_text((72, 72), "3 Method", fontsize=18)
     page.insert_text((72, 110), "We build a graph over concepts.", fontsize=11)
     page.insert_text((72, 160), "3.1 Baseline", fontsize=14)
-    page.insert_text((72, 200), "The baseline uses BM25 and dense retrieval.", fontsize=11)
+    page.insert_text(
+        (72, 200), "The baseline uses BM25 and dense retrieval.", fontsize=11
+    )
     document.save(path)
     document.close()
 
@@ -72,7 +76,9 @@ def test_table_is_kept_whole_as_markdown(tmp_path):
         shape.draw_line((72 + column * 110, 110), (72 + column * 110, 170))
     shape.finish(color=(0, 0, 0))
     shape.commit()
-    for row, cells in enumerate([["Model", "NDCG"], ["BM25", "0.31"], ["Graph", "0.43"]]):
+    for row, cells in enumerate(
+        [["Model", "NDCG"], ["BM25", "0.31"], ["Graph", "0.43"]]
+    ):
         for column, cell in enumerate(cells):
             page.insert_text((78 + column * 110, 126 + row * 20), cell, fontsize=11)
     document.save(path)

@@ -53,13 +53,17 @@ def prepare(conn: sqlite3.Connection, model: str, dim: int) -> None:
             )
         with transaction(conn):
             conn.execute("DROP TABLE vec_record")
-            conn.execute(f"CREATE VIRTUAL TABLE vec_record USING vec0(embedding float[{dim}])")
+            conn.execute(
+                f"CREATE VIRTUAL TABLE vec_record USING vec0(embedding float[{dim}])"
+            )
             _set_meta(conn, MODEL_KEY, model)
             _set_meta(conn, DIM_KEY, str(dim))
         return
 
     with transaction(conn):
-        conn.execute(f"CREATE VIRTUAL TABLE vec_record USING vec0(embedding float[{dim}])")
+        conn.execute(
+            f"CREATE VIRTUAL TABLE vec_record USING vec0(embedding float[{dim}])"
+        )
         _set_meta(conn, MODEL_KEY, model)
         _set_meta(conn, DIM_KEY, str(dim))
 

@@ -71,7 +71,9 @@ class SettingsScreen(BaseModal[None]):
                             id=f"{role}-url",
                             disabled=True,
                         ),
-                        Input(placeholder="Model name", id=f"{role}-model", disabled=True),
+                        Input(
+                            placeholder="Model name", id=f"{role}-model", disabled=True
+                        ),
                     )
                 ),
                 id="roles",

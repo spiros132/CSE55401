@@ -50,7 +50,9 @@ def summarize(text: str) -> str:
     return _WHITESPACE.sub(" ", text).strip()[:SUMMARY_CHARS]
 
 
-def build_records(conn: sqlite3.Connection, source_id: str) -> list[dict[str, str | int]]:
+def build_records(
+    conn: sqlite3.Connection, source_id: str
+) -> list[dict[str, str | int]]:
     """One record per text section: the text as extracted, a shortened summary, no model."""
     return [
         {
@@ -68,7 +70,10 @@ def build_records(conn: sqlite3.Connection, source_id: str) -> list[dict[str, st
 def delete_records(conn: sqlite3.Connection, source_id: str) -> None:
     """Remove records and their lexical rows; vectors are cleared by embed.delete_vectors."""
     ids = [
-        row["id"] for row in conn.execute("SELECT id FROM record WHERE source_id = ?", (source_id,))
+        row["id"]
+        for row in conn.execute(
+            "SELECT id FROM record WHERE source_id = ?", (source_id,)
+        )
     ]
     with transaction(conn):
         for record_id in ids:
@@ -100,5 +105,8 @@ def store_records(
                 (cursor.lastrowid, record["text"], record["summary"]),
             )
     return [
-        row["id"] for row in conn.execute("SELECT id FROM record WHERE source_id = ?", (source_id,))
+        row["id"]
+        for row in conn.execute(
+            "SELECT id FROM record WHERE source_id = ?", (source_id,)
+        )
     ]

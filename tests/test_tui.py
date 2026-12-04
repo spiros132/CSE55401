@@ -11,7 +11,11 @@ from thinkshelf.tui.app import ThinkShelf
 from thinkshelf.tui.client import DaemonError
 from thinkshelf.tui.screens.chat import ChatScreen, answer_text
 from thinkshelf.tui.screens.modals.dialogs import ConfirmScreen
-from thinkshelf.tui.screens.modals.file_dialog import AddSourceRequest, AddSourceScreen, SourceTree
+from thinkshelf.tui.screens.modals.file_dialog import (
+    AddSourceRequest,
+    AddSourceScreen,
+    SourceTree,
+)
 from thinkshelf.tui.screens.modals.help import HelpScreen
 from thinkshelf.tui.screens.modals.reader import ReaderScreen
 from thinkshelf.tui.screens.modals.settings import MANUAL, SettingsScreen
@@ -135,7 +139,9 @@ def test_status_line_shows_each_model_state():
 
 
 def test_status_line_reports_startup_failure():
-    assert "uv sync" in status_line(None, "unknown", "daemon did not come up; run uv sync")
+    assert "uv sync" in status_line(
+        None, "unknown", "daemon did not come up; run uv sync"
+    )
 
 
 def test_status_line_accepts_a_running_older_daemon():
@@ -151,7 +157,9 @@ def test_status_line_accepts_a_running_older_daemon():
         },
     }
 
-    assert "reachable, not verified · qwen2.5:3b" in status_line(cast(HealthOut, older), "running")
+    assert "reachable, not verified · qwen2.5:3b" in status_line(
+        cast(HealthOut, older), "running"
+    )
 
 
 def test_summary_marks_model_count():
@@ -192,7 +200,11 @@ class FakeClient:
         self.sources = [source for source in self.sources if source["id"] != source_id]
 
     def search(
-        self, project_id: str, query: str, limit: int = 10, source_types: list[str] | None = None
+        self,
+        project_id: str,
+        query: str,
+        limit: int = 10,
+        source_types: list[str] | None = None,
     ) -> SearchOut:
         return {
             "semantic_used": True,
@@ -427,9 +439,10 @@ async def test_search_prompt_pushes_a_results_screen():
         for _ in range(60):
             await pilot.pause(0.05)
             results = on_results(app)
-            if results is not None and results.query_one(
-                "#results-list", ListView
-            ).children:
+            if (
+                results is not None
+                and results.query_one("#results-list", ListView).children
+            ):
                 break
 
         results = app.screen
@@ -455,9 +468,10 @@ async def test_searching_twice_opens_two_results_screens_without_crashing():
             for _ in range(60):
                 await pilot.pause(0.05)
                 results = on_results(app)
-                if results is not None and results.query_one(
-                    "#results-list", ListView
-                ).children:
+                if (
+                    results is not None
+                    and results.query_one("#results-list", ListView).children
+                ):
                     break
             assert len(app.screen.query_one("#results-list", ListView).children) == 1
             await pilot.press("escape")
@@ -476,7 +490,9 @@ async def test_search_result_excerpt_wraps_instead_of_scrolling_horizontally():
             source_types: list[str] | None = None,
         ) -> SearchOut:
             response = super().search(project_id, query, limit, source_types)
-            response["results"][0]["excerpt"] = "A long excerpt with readable words. " * 12
+            response["results"][0]["excerpt"] = (
+                "A long excerpt with readable words. " * 12
+            )
             return response
 
     app = ThinkShelf(client=LongExcerptClient(), autostart=False)
@@ -487,9 +503,10 @@ async def test_search_result_excerpt_wraps_instead_of_scrolling_horizontally():
         for _ in range(60):
             await pilot.pause(0.05)
             results = on_results(app)
-            if results is not None and results.query_one(
-                "#results-list", ListView
-            ).children:
+            if (
+                results is not None
+                and results.query_one("#results-list", ListView).children
+            ):
                 break
 
         results = app.screen
@@ -553,9 +570,10 @@ async def test_d_does_not_delete_a_source_from_results():
         for _ in range(60):
             await pilot.pause(0.05)
             results = on_results(app)
-            if results is not None and results.query_one(
-                "#results-list", ListView
-            ).children:
+            if (
+                results is not None
+                and results.query_one("#results-list", ListView).children
+            ):
                 break
 
         await pilot.press("d")
@@ -681,7 +699,9 @@ def test_answer_text_styles_only_markers_that_match_the_citations():
 async def test_chat_transport_failure_does_not_crash_the_tui():
     class FailingChat(FakeClient):
         @override
-        def chat(self, project_id: str, question: str, request_id: str) -> ChatMessageOut:
+        def chat(
+            self, project_id: str, question: str, request_id: str
+        ) -> ChatMessageOut:
             raise DaemonError("daemon request failed: timeout")
 
     app = ThinkShelf(client=FailingChat(), autostart=False)
@@ -713,7 +733,9 @@ async def test_chat_shows_thinking_and_cancel_restores_the_question():
             self.cancelled: list[tuple[str, str]] = []
 
         @override
-        def chat(self, project_id: str, question: str, request_id: str) -> ChatMessageOut:
+        def chat(
+            self, project_id: str, question: str, request_id: str
+        ) -> ChatMessageOut:
             self.chat_questions.append((project_id, question))
             self.release.wait(timeout=10)
             raise DaemonError("chat request cancelled")
@@ -811,9 +833,10 @@ async def test_enter_on_a_search_result_opens_its_reader():
         for _ in range(60):
             await pilot.pause(0.05)
             results = on_results(app)
-            if results is not None and results.query_one(
-                "#results-list", ListView
-            ).children:
+            if (
+                results is not None
+                and results.query_one("#results-list", ListView).children
+            ):
                 break
         assert isinstance(app.screen, ResultsScreen)
 
@@ -826,7 +849,9 @@ async def test_enter_on_a_search_result_opens_its_reader():
         assert isinstance(app.screen, ReaderScreen)
         assert app.screen.record["record_id"] == 1
         assert app.screen.record["text"] == "Full extracted section text for reading."
-        assert "paper.pdf · p. 4" in str(app.screen.query_one("#reader-meta", Static).content)
+        assert "paper.pdf · p. 4" in str(
+            app.screen.query_one("#reader-meta", Static).content
+        )
 
 
 async def test_g_on_a_search_result_pushes_related_material_and_escape_pops_back():
@@ -837,9 +862,10 @@ async def test_g_on_a_search_result_pushes_related_material_and_escape_pops_back
         for _ in range(60):
             await pilot.pause(0.05)
             results = on_results(app)
-            if results is not None and results.query_one(
-                "#results-list", ListView
-            ).children:
+            if (
+                results is not None
+                and results.query_one("#results-list", ListView).children
+            ):
                 break
         first = app.screen
         assert isinstance(first, ResultsScreen)
@@ -856,7 +882,9 @@ async def test_g_on_a_search_result_pushes_related_material_and_escape_pops_back
         row = related.query_one("#result-2")
         assert "notes.pdf" in str(row.query_one(".result-meta", Static).content)
         assert "graph" in str(row.query_one(".result-meta", Static).content)
-        assert "shares entities" in str(row.query_one(".result-excerpt", Static).content)
+        assert "shares entities" in str(
+            row.query_one(".result-excerpt", Static).content
+        )
 
         await pilot.press("escape")
         await pilot.pause()
@@ -880,9 +908,10 @@ async def test_graph_with_no_neighbours_shows_an_empty_state():
         for _ in range(60):
             await pilot.pause(0.05)
             results = on_results(app)
-            if results is not None and results.query_one(
-                "#results-list", ListView
-            ).children:
+            if (
+                results is not None
+                and results.query_one("#results-list", ListView).children
+            ):
                 break
 
         await pilot.press("g")
@@ -979,7 +1008,10 @@ async def test_choosing_a_model_fills_the_fields_and_manual_unlocks_them():
         embedding.value = ("http://127.0.0.1:1234/v1", "text-embedding-nomic")
         embedding.post_message(Select.Changed(embedding, embedding.value))
         await pilot.pause()
-        assert screen.query_one("#embedding-url", Input).value == "http://127.0.0.1:1234/v1"
+        assert (
+            screen.query_one("#embedding-url", Input).value
+            == "http://127.0.0.1:1234/v1"
+        )
         assert screen.query_one("#embedding-model", Input).disabled is True
 
 
@@ -992,4 +1024,6 @@ async def test_settings_is_reachable_without_opening_a_project():
         await pilot.pause(0.2)
 
         assert isinstance(app.screen, SettingsScreen)
-        assert "ctrl+s save" in str(app.screen.query_one("#settings-hints", Static).content)
+        assert "ctrl+s save" in str(
+            app.screen.query_one("#settings-hints", Static).content
+        )

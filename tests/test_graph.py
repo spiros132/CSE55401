@@ -24,7 +24,9 @@ def add_source(conn: sqlite3.Connection, source_id: str, name: str) -> None:
     )
 
 
-def add_record(conn: sqlite3.Connection, source_id: str, ordinal: int, text: str) -> int:
+def add_record(
+    conn: sqlite3.Connection, source_id: str, ordinal: int, text: str
+) -> int:
     cursor = conn.execute(
         "INSERT INTO section (source_id, ordinal, kind, title, page_no, text) "
         "VALUES (?, ?, 'chunk', ?, ?, ?)",

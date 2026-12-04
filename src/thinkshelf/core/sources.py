@@ -37,9 +37,14 @@ def expand_paths(raw_paths: list[str]) -> tuple[list[Path], list[str]]:
         if path.is_dir():
             for candidate in sorted(path.rglob("*")):
                 # Tooling folders are never research material, and each file costs model calls.
-                if any(_is_junk(part) for part in candidate.relative_to(path).parts[:-1]):
+                if any(
+                    _is_junk(part) for part in candidate.relative_to(path).parts[:-1]
+                ):
                     continue
-                if candidate.suffix.lower() in SUPPORTED_SUFFIXES and candidate.is_file():
+                if (
+                    candidate.suffix.lower() in SUPPORTED_SUFFIXES
+                    and candidate.is_file()
+                ):
                     accepted.append(candidate)
                 elif candidate.is_file():
                     rejected.append(str(candidate))
@@ -50,7 +55,9 @@ def expand_paths(raw_paths: list[str]) -> tuple[list[Path], list[str]]:
                 rejected.append(str(path))
         else:
             rejected.append(str(path))
-    return list(dict.fromkeys(path.resolve() for path in accepted)), [str(item) for item in rejected]
+    return list(dict.fromkeys(path.resolve() for path in accepted)), [
+        str(item) for item in rejected
+    ]
 
 
 def _sha256(path: Path) -> str:
@@ -127,7 +134,8 @@ def add_sources(
                 # Re-adding under another classification only relabels; records need no rebuild.
                 with db.transaction(index_conn):
                     index_conn.execute(
-                        "UPDATE source SET source_type = ? WHERE id = ?", (source_type, row["id"])
+                        "UPDATE source SET source_type = ? WHERE id = ?",
+                        (source_type, row["id"]),
                     )
                 row["source_type"] = source_type
             skipped.append(cast(SourceOut, row))
@@ -183,7 +191,9 @@ def delete_source(
 
     record_ids = [
         row["id"]
-        for row in index_conn.execute("SELECT id FROM record WHERE source_id = ?", (source_id,))
+        for row in index_conn.execute(
+            "SELECT id FROM record WHERE source_id = ?", (source_id,)
+        )
     ]
     # FTS5 and sqlite-vec have no foreign keys, so clear them before the source cascades.
     embed.delete_vectors(index_conn, record_ids)
@@ -203,14 +213,18 @@ def delete_source(
 
 
 def retry_source(
-    app_conn: sqlite3.Connection, index_conn: sqlite3.Connection, project_id: str, source_id: str
+    app_conn: sqlite3.Connection,
+    index_conn: sqlite3.Connection,
+    project_id: str,
+    source_id: str,
 ) -> SourceOut | None:
     source = get_source(index_conn, source_id)
     if source is None:
         return None
     with db.transaction(index_conn):
         index_conn.execute(
-            "UPDATE source SET status = 'pending', error = NULL WHERE id = ?", (source_id,)
+            "UPDATE source SET status = 'pending', error = NULL WHERE id = ?",
+            (source_id,),
         )
     # Current sections need no second extraction: re-extracting deletes the records before the
     # model is asked, so an outage during the retry would leave the source with nothing.
@@ -220,7 +234,10 @@ def retry_source(
         and Path(source["path"]).is_file()
     )
     jobs.enqueue(
-        app_conn, project_id, TRANSFORM_JOB if extracted else IMPORT_JOB, {"source_id": source_id}
+        app_conn,
+        project_id,
+        TRANSFORM_JOB if extracted else IMPORT_JOB,
+        {"source_id": source_id},
     )
     return get_source(index_conn, source_id)
 
@@ -241,7 +258,9 @@ def set_source_status(
         )
 
 
-def replace_sections(conn: sqlite3.Connection, source_id: str, sections: list[Section]) -> None:
+def replace_sections(
+    conn: sqlite3.Connection, source_id: str, sections: list[Section]
+) -> None:
     with db.transaction(conn):
         conn.execute("DELETE FROM section WHERE source_id = ?", (source_id,))
         conn.executemany(

@@ -25,7 +25,10 @@ def add_source(conn: sqlite3.Connection, source_id: str = "s1") -> None:
 
 
 def add_record(
-    conn: sqlite3.Connection, source_id: str = "s1", title: str = "section", text: str = "body"
+    conn: sqlite3.Connection,
+    source_id: str = "s1",
+    title: str = "section",
+    text: str = "body",
 ) -> int:
     cursor = conn.execute(
         "INSERT INTO section (source_id, ordinal, kind, title, page_no, text) "
@@ -59,7 +62,11 @@ def pairs(conn: sqlite3.Connection) -> list[tuple[str, str, str]]:
 
 def test_entities_come_from_title_and_capitalized_terms(index):
     add_source(index)
-    add_record(index, title="Attention", text="Sparse Attention reduces memory. BM25 stays lexical.")
+    add_record(
+        index,
+        title="Attention",
+        text="Sparse Attention reduces memory. BM25 stays lexical.",
+    )
 
     relationships.extract_source(index, "s1")
 
@@ -82,12 +89,17 @@ def test_entities_are_capped(index):
 
     relationships.extract_source(index, "s1")
 
-    assert index.execute("SELECT count(*) FROM entity").fetchone()[0] == relationships.MAX_ENTITIES
+    assert (
+        index.execute("SELECT count(*) FROM entity").fetchone()[0]
+        == relationships.MAX_ENTITIES
+    )
 
 
 def test_relationships_are_co_occurrence_pairs(index):
     add_source(index)
-    record = add_record(index, title="Attention", text="Sparse Attention reduces memory.")
+    record = add_record(
+        index, title="Attention", text="Sparse Attention reduces memory."
+    )
 
     relationships.extract_source(index, "s1")
 
@@ -100,7 +112,8 @@ def test_relationships_are_co_occurrence_pairs(index):
     assert row["description"] == "Appear together in “Attention”."
     assert row["model"] == ""
     status = index.execute(
-        "SELECT status, model, prompt_version FROM record_graph WHERE record_id = ?", (record,)
+        "SELECT status, model, prompt_version FROM record_graph WHERE record_id = ?",
+        (record,),
     ).fetchone()
     assert status["status"] == "ok"
     assert status["model"] == ""
@@ -130,12 +143,17 @@ def test_a_single_entity_has_no_relationship(index):
 
 def test_context_carries_entity_and_relationship_provenance(index):
     add_source(index)
-    record = add_record(index, title="Attention", text="Sparse Attention reduces memory.")
+    record = add_record(
+        index, title="Attention", text="Sparse Attention reduces memory."
+    )
     relationships.extract_source(index, "s1")
 
     context = relationships.context(index, [record])
 
-    assert [entity["name"] for entity in context["entities"]] == ["Attention", "Sparse Attention"]
+    assert [entity["name"] for entity in context["entities"]] == [
+        "Attention",
+        "Sparse Attention",
+    ]
     assert {entity["record_id"] for entity in context["entities"]} == {record}
     assert context["relationships"] == [
         {
@@ -150,7 +168,9 @@ def test_context_carries_entity_and_relationship_provenance(index):
 
 def test_deleting_a_record_cascades_and_prune_removes_orphan_entities(index):
     add_source(index)
-    record = add_record(index, title="Attention", text="Sparse Attention reduces memory.")
+    record = add_record(
+        index, title="Attention", text="Sparse Attention reduces memory."
+    )
     relationships.extract_source(index, "s1")
 
     with db.transaction(index):

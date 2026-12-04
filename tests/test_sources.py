@@ -48,7 +48,10 @@ def test_add_source_records_metadata_and_queues_job(store, tmp_path):
     assert source["name"] == "paper.pdf"
     assert source["sha256"]
     assert source["size"] > 0
-    assert app.execute("SELECT count(*) FROM job WHERE state = 'pending'").fetchone()[0] == 1
+    assert (
+        app.execute("SELECT count(*) FROM job WHERE state = 'pending'").fetchone()[0]
+        == 1
+    )
 
 
 def test_duplicate_paths_queue_only_one_import(store, tmp_path):
@@ -58,7 +61,10 @@ def test_duplicate_paths_queue_only_one_import(store, tmp_path):
     result = sources.add_sources(app, index, project_id, [pdf, pdf], "paper")
 
     assert len(result["added"]) == 1
-    assert app.execute("SELECT count(*) FROM job WHERE state = 'pending'").fetchone()[0] == 1
+    assert (
+        app.execute("SELECT count(*) FROM job WHERE state = 'pending'").fetchone()[0]
+        == 1
+    )
 
 
 def test_identical_copies_queue_only_one_import(store, tmp_path):
@@ -77,7 +83,10 @@ def test_identical_copies_queue_only_one_import(store, tmp_path):
     )
 
     assert len(result["added"]) == 1
-    assert app.execute("SELECT count(*) FROM job WHERE state = 'pending'").fetchone()[0] == 1
+    assert (
+        app.execute("SELECT count(*) FROM job WHERE state = 'pending'").fetchone()[0]
+        == 1
+    )
 
 
 def test_unchanged_source_is_not_re_queued(store, tmp_path):
@@ -121,7 +130,9 @@ def test_folder_is_scanned_and_unsupported_files_reported(store, tmp_path):
     make_pdf(folder / "b.pdf")
     (folder / "notes.tex").write_text("not supported yet")
 
-    result = sources.add_sources(app, index, project_id, [str(folder)], "course_material")
+    result = sources.add_sources(
+        app, index, project_id, [str(folder)], "course_material"
+    )
 
     assert len(result["added"]) == 2
     assert result["rejected"] == [str(folder / "notes.tex")]
@@ -130,7 +141,9 @@ def test_folder_is_scanned_and_unsupported_files_reported(store, tmp_path):
 def test_missing_path_is_rejected_not_crashing(store, tmp_path):
     app, index, project_id = store
 
-    result = sources.add_sources(app, index, project_id, [str(tmp_path / "nope.pdf")], "paper")
+    result = sources.add_sources(
+        app, index, project_id, [str(tmp_path / "nope.pdf")], "paper"
+    )
 
     assert result["added"] == []
     assert result["rejected"] == [str(tmp_path / "nope.pdf")]
@@ -184,7 +197,8 @@ def test_readding_an_indexed_source_as_another_type_reclassifies_it(store, tmp_p
     source = sources.add_sources(app, index, project_id, [pdf], "paper")["added"][0]
     with index:
         index.execute(
-            "UPDATE source SET status = 'indexed', extractor_version = ?", (EXTRACTOR_VERSION,)
+            "UPDATE source SET status = 'indexed', extractor_version = ?",
+            (EXTRACTOR_VERSION,),
         )
 
     result = sources.add_sources(app, index, project_id, [pdf], "meeting_note")
@@ -211,7 +225,9 @@ def test_folder_skips_tooling_folders(store, tmp_path):
 
     result = sources.add_sources(app, index, project_id, [str(folder)], "paper")
 
-    assert sorted(Path(row["path"]).relative_to(folder).as_posix() for row in result["added"]) == [
+    assert sorted(
+        Path(row["path"]).relative_to(folder).as_posix() for row in result["added"]
+    ) == [
         "notes.md",
         "paper.pdf",
     ]
@@ -276,7 +292,10 @@ def test_delete_source_removes_rows_entities_and_a_copied_file(store, tmp_path):
     assert sources.get_source(index, source["id"]) is None
     assert index.execute("SELECT count(*) FROM record").fetchone()[0] == 0
     assert index.execute("SELECT count(*) FROM entity").fetchone()[0] == 0
-    assert app.execute("SELECT count(*) FROM job WHERE state = 'pending'").fetchone()[0] == 0
+    assert (
+        app.execute("SELECT count(*) FROM job WHERE state = 'pending'").fetchone()[0]
+        == 0
+    )
     assert not copy.exists()
 
 
@@ -294,7 +313,9 @@ def test_copy_puts_the_source_inside_the_project(store, tmp_path):
     app, index, project_id = store
     pdf = make_pdf(tmp_path / "paper.pdf")
 
-    source = sources.add_sources(app, index, project_id, [pdf], "paper", copy=True)["added"][0]
+    source = sources.add_sources(app, index, project_id, [pdf], "paper", copy=True)[
+        "added"
+    ][0]
 
     copy = paths.project_dir(project_id) / "sources" / "paper.pdf"
     assert copy.exists()

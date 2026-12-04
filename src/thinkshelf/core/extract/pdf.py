@@ -27,7 +27,9 @@ def _extract(document: pymupdf.Document) -> list[Section]:
         if not text:
             continue
         headings = [
-            item for item in chunk["toc_items"] if isinstance(item, str) and item.strip()
+            item
+            for item in chunk["toc_items"]
+            if isinstance(item, str) and item.strip()
         ]
         title = (headings[-1] if headings else _title_of(text))[:TITLE_MAX]
         sections.append(
@@ -40,7 +42,9 @@ def _extract(document: pymupdf.Document) -> list[Section]:
             )
         )
     if not sections:
-        raise ValueError("no extractable text: this PDF looks scanned; OCR is not enabled")
+        raise ValueError(
+            "no extractable text: this PDF looks scanned; OCR is not enabled"
+        )
     return sections
 
 

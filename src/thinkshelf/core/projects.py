@@ -30,10 +30,14 @@ def list_projects(conn: sqlite3.Connection) -> list[ProjectOut]:
 
 
 def get_project(conn: sqlite3.Connection, project_id: str) -> ProjectOut | None:
-    return _row(conn.execute("SELECT * FROM project WHERE id = ?", (project_id,)).fetchone())
+    return _row(
+        conn.execute("SELECT * FROM project WHERE id = ?", (project_id,)).fetchone()
+    )
 
 
-def create_project(conn: sqlite3.Connection, name: str, description: str = "") -> ProjectOut:
+def create_project(
+    conn: sqlite3.Connection, name: str, description: str = ""
+) -> ProjectOut:
     name = name.strip()
     if not name:
         raise ValueError("project name is required")

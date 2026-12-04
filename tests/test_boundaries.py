@@ -20,7 +20,9 @@ def imported_modules(path: Path) -> set[str]:
 def test_tui_does_not_import_core():
     offenders = {
         path.name: sorted(
-            name for name in imported_modules(path) if name.startswith("thinkshelf.core")
+            name
+            for name in imported_modules(path)
+            if name.startswith("thinkshelf.core")
         )
         for path in TUI.rglob("*.py")
     }

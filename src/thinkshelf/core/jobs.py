@@ -39,7 +39,12 @@ def finish(conn: sqlite3.Connection, job_id: int, error: str | None = None) -> N
     with db.transaction(conn):
         conn.execute(
             "UPDATE job SET state = ?, error = ?, finished_at = ? WHERE id = ?",
-            ("failed" if error is not None and error != "" else "done", error, utcnow(), job_id),
+            (
+                "failed" if error is not None and error != "" else "done",
+                error,
+                utcnow(),
+                job_id,
+            ),
         )
 
 
@@ -55,7 +60,11 @@ def requeue_stale(conn: sqlite3.Connection) -> int:
         conn.execute(
             "UPDATE job SET state = 'failed', error = ?, finished_at = ? "
             "WHERE state = 'running' AND attempts >= ?",
-            (f"gave up after {MAX_ATTEMPTS} interrupted attempts", utcnow(), MAX_ATTEMPTS),
+            (
+                f"gave up after {MAX_ATTEMPTS} interrupted attempts",
+                utcnow(),
+                MAX_ATTEMPTS,
+            ),
         )
         return conn.execute(
             "UPDATE job SET state = 'pending', started_at = NULL, heartbeat_at = NULL "
@@ -64,7 +73,9 @@ def requeue_stale(conn: sqlite3.Connection) -> int:
 
 
 def pending_count(conn: sqlite3.Connection) -> int:
-    return int(conn.execute("SELECT count(*) FROM job WHERE state = 'pending'").fetchone()[0])
+    return int(
+        conn.execute("SELECT count(*) FROM job WHERE state = 'pending'").fetchone()[0]
+    )
 
 
 def cancel_pending(conn: sqlite3.Connection, project_id: str, source_id: str) -> None:

@@ -104,14 +104,25 @@ def answer(
     try:
         draft = ChatDraft.model_validate(model.chat_json(SYSTEM_PROMPT, user))
     except ValidationError as exc:
-        raise LLMError(f"model returned an invalid answer: {exc.errors()[0]['msg']}") from exc
+        raise LLMError(
+            f"model returned an invalid answer: {exc.errors()[0]['msg']}"
+        ) from exc
 
     allowed = {record["record_id"] for record in records}
-    if len(set(draft.citations)) != len(draft.citations) or not set(draft.citations) <= allowed:
+    if (
+        len(set(draft.citations)) != len(draft.citations)
+        or not set(draft.citations) <= allowed
+    ):
         raise LLMError("model cited material that was not retrieved; please try again")
-    markers = {int(number) for marker in _MARKER.findall(draft.answer) for number in re.findall(r"\d+", marker)}
+    markers = {
+        int(number)
+        for marker in _MARKER.findall(draft.answer)
+        for number in re.findall(r"\d+", marker)
+    }
     if not markers <= set(range(1, len(draft.citations) + 1)):
-        raise LLMError("model used a citation marker with no matching citation; please try again")
+        raise LLMError(
+            "model used a citation marker with no matching citation; please try again"
+        )
     if not draft.answer.strip():
         raise LLMError("model returned an empty answer; please try again")
     if not draft.insufficient and not draft.citations:

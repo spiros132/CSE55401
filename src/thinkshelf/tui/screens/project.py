@@ -154,9 +154,7 @@ class ProjectScreen(BaseScreen):
         except DaemonError as exc:
             self.app.call_from_thread(self.app.notify, str(exc), severity="error")
             return
-        self.app.call_from_thread(
-            self._show_results, query, response["results"]
-        )
+        self.app.call_from_thread(self._show_results, query, response["results"])
 
     def _show_results(self, query: str, results: list[SearchHit]) -> None:
         self.app.push_screen(ResultsScreen(self.project, query, results))

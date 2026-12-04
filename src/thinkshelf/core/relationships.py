@@ -68,7 +68,9 @@ def _entities(title: str, text: str) -> list[str]:
     return list(found.values())
 
 
-def _store(conn: sqlite3.Connection, record_id: int, names: list[str], description: str) -> None:
+def _store(
+    conn: sqlite3.Connection, record_id: int, names: list[str], description: str
+) -> None:
     with transaction(conn):
         entity_ids: dict[str, int] = {}
         for name in names:
@@ -78,7 +80,9 @@ def _store(conn: sqlite3.Connection, record_id: int, names: list[str], descripti
                 "VALUES (?, ?, '', '') ON CONFLICT (name_key) DO NOTHING",
                 (name, key),
             )
-            row = conn.execute("SELECT id FROM entity WHERE name_key = ?", (key,)).fetchone()
+            row = conn.execute(
+                "SELECT id FROM entity WHERE name_key = ?", (key,)
+            ).fetchone()
             assert row is not None, "entity vanished right after upsert"
             entity_ids[key] = int(row["id"])
             conn.execute(
@@ -116,7 +120,11 @@ def extract_source(conn: sqlite3.Connection, source_id: str) -> None:
     for row in rows:
         record_id = int(row["id"])
         title = str(row["title"]).strip()
-        description = f"Appear together in “{title}”." if title else "Appear together in this section."
+        description = (
+            f"Appear together in “{title}”."
+            if title
+            else "Appear together in this section."
+        )
         _store(conn, record_id, _entities(title, str(row["text"])), description)
 
 

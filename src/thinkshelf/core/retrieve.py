@@ -72,7 +72,9 @@ def _lexical(
     if not tokens:
         return []
     # A Korean word is indexed with its particles (모델은), so a stem needs a prefix query.
-    match = " OR ".join(f'"{token}"*' if _HANGUL.search(token) else f'"{token}"' for token in tokens)
+    match = " OR ".join(
+        f'"{token}"*' if _HANGUL.search(token) else f'"{token}"' for token in tokens
+    )
     extra, params = _filter_sql(source_types, source_ids)
     rows = conn.execute(
         f"""
@@ -98,11 +100,16 @@ def _semantic(
     limit: int,
 ) -> list[int]:
     hits = embed.query(
-        conn, embedder, query, limit * (OVERFETCH if _wanted(source_types) or _wanted(source_ids) else 1)
+        conn,
+        embedder,
+        query,
+        limit * (OVERFETCH if _wanted(source_types) or _wanted(source_ids) else 1),
     )
     if not hits:
         return []
-    allowed = _allowed_ids(conn, [record_id for record_id, _ in hits], source_types, source_ids)
+    allowed = _allowed_ids(
+        conn, [record_id for record_id, _ in hits], source_types, source_ids
+    )
     return [record_id for record_id, _ in hits if record_id in allowed][:limit]
 
 
@@ -234,7 +241,9 @@ def record_detail(conn: sqlite3.Connection, record_id: int) -> RecordDetail | No
     return cast(RecordDetail, dict(row)) if row is not None else None
 
 
-def related_hits(conn: sqlite3.Connection, record_id: int, limit: int = 10) -> list[SearchHit]:
+def related_hits(
+    conn: sqlite3.Connection, record_id: int, limit: int = 10
+) -> list[SearchHit]:
     """Records connected to one record, explained by the entities they share (FR-17)."""
     neighbours = graph.related(conn, record_id, limit)
     hydrated = _hydrate(conn, [neighbour for neighbour, _, _ in neighbours])

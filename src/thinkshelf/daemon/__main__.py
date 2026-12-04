@@ -47,7 +47,9 @@ def main() -> None:
 
     print(f"thinkshelf-daemon listening on {sock_path} (data: {data})", flush=True)
     try:
-        uvicorn.Server(uvicorn.Config(create_app(), log_level="info")).run(sockets=[listener])
+        uvicorn.Server(uvicorn.Config(create_app(), log_level="info")).run(
+            sockets=[listener]
+        )
     finally:
         listener.close()
         sock_path.unlink(missing_ok=True)

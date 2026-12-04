@@ -111,7 +111,8 @@ def test_pdf_reaches_indexed_with_sections(client, tmp_path):
     )
 
     added = client.post(
-        f"/projects/{project['id']}/sources", json={"paths": [pdf], "source_type": "paper"}
+        f"/projects/{project['id']}/sources",
+        json={"paths": [pdf], "source_type": "paper"},
     )
     assert added.status_code == 201
     assert added.json()["added"][0]["status"] == "pending"
@@ -162,9 +163,7 @@ def test_markdown_text_docx_and_slides_reach_indexed(client, tmp_path):
         source_ids[path] = added["id"]
         source = wait_for_source(client, project["id"], added["id"])
         assert source["status"] == "indexed"
-        detail = client.get(
-            f"/projects/{project['id']}/sources/{source['id']}"
-        ).json()
+        detail = client.get(f"/projects/{project['id']}/sources/{source['id']}").json()
         assert phrase in "\n".join(section["text"] for section in detail["sections"])
 
     slide_detail = client.get(
@@ -197,7 +196,12 @@ def test_retry_after_failure_reindexes(client, tmp_path):
     assert source["status"] == "failed"
 
     make_pdf(pdf, ["now it is real"])
-    assert client.post(f"/projects/{project['id']}/sources/{source['id']}/retry").status_code == 200
+    assert (
+        client.post(
+            f"/projects/{project['id']}/sources/{source['id']}/retry"
+        ).status_code
+        == 200
+    )
 
     retried = wait_until_indexed(client, project["id"])
     assert retried["status"] == "indexed"
@@ -215,8 +219,13 @@ def test_deleting_a_source_removes_it_from_the_project(client, tmp_path):
 
     assert response.status_code == 204
     assert client.get(f"/projects/{project['id']}/sources").json()["sources"] == []
-    assert client.delete(f"/projects/{project['id']}/sources/{source['id']}").status_code == 404
-    result = client.post(f"/projects/{project['id']}/search", json={"query": "page"}).json()
+    assert (
+        client.delete(f"/projects/{project['id']}/sources/{source['id']}").status_code
+        == 404
+    )
+    result = client.post(
+        f"/projects/{project['id']}/search", json={"query": "page"}
+    ).json()
     assert result["results"] == []
 
 
@@ -233,7 +242,10 @@ def test_copy_lands_in_the_project_and_is_removed_with_the_source(client, tmp_pa
     assert source["path"].startswith(str(paths.project_dir(project["id"])))
     assert (tmp_path / "paper.pdf").exists()
     assert wait_until_done(client, project["id"])["status"] == "indexed"
-    assert client.delete(f"/projects/{project['id']}/sources/{source['id']}").status_code == 204
+    assert (
+        client.delete(f"/projects/{project['id']}/sources/{source['id']}").status_code
+        == 204
+    )
     assert not Path(source["path"]).exists()
 
 
@@ -256,7 +268,9 @@ def test_unknown_project_and_source_return_404(client):
     assert client.get("/projects/nope/sources").status_code == 404
     project = client.post("/projects", json={"name": "C"}).json()
     assert client.get(f"/projects/{project['id']}/sources/ghost").status_code == 404
-    assert client.post(f"/projects/{project['id']}/sources/ghost/retry").status_code == 404
+    assert (
+        client.post(f"/projects/{project['id']}/sources/ghost/retry").status_code == 404
+    )
 
 
 def test_blank_project_name_is_rejected(client):
@@ -308,9 +322,9 @@ def test_missing_file_is_reported_not_crashed(client, tmp_path):
     pdf = tmp_path / "vanish.pdf"
     make_pdf(pdf, ["one page"])
 
-    source = client.post(f"/projects/{project['id']}/sources", json={"paths": [str(pdf)]}).json()[
-        "added"
-    ][0]
+    source = client.post(
+        f"/projects/{project['id']}/sources", json={"paths": [str(pdf)]}
+    ).json()["added"][0]
     pdf.unlink()
     client.post(f"/projects/{project['id']}/sources/{source['id']}/retry")
 
@@ -332,7 +346,9 @@ def test_relative_path_is_refused_with_a_reason(client, monkeypatch, tmp_path):
     project = client.post("/projects", json={"name": "Relative"}).json()
     make_pdf(tmp_path / "paper.pdf")
 
-    response = client.post(f"/projects/{project['id']}/sources", json={"paths": ["paper.pdf"]})
+    response = client.post(
+        f"/projects/{project['id']}/sources", json={"paths": ["paper.pdf"]}
+    )
 
     assert response.status_code == 400
     assert "absolute" in response.json()["detail"]
@@ -352,7 +368,8 @@ def test_search_returns_generated_records_with_page_locations(client, tmp_path):
     assert wait_until_done(client, project["id"])["status"] == "indexed"
 
     result = client.post(
-        f"/projects/{project['id']}/search", json={"query": "transformer memory", "limit": 5}
+        f"/projects/{project['id']}/search",
+        json={"query": "transformer memory", "limit": 5},
     ).json()
 
     assert result["semantic_used"] is True
@@ -360,7 +377,9 @@ def test_search_returns_generated_records_with_page_locations(client, tmp_path):
     assert hit["source_name"] == "attention.pdf"
     assert hit["page_no"] == 1
     assert "quadratic memory" in hit["excerpt"]
-    assert hit["model"] == ""  # records are built from the extracted text, not by a model
+    assert (
+        hit["model"] == ""
+    )  # records are built from the extracted text, not by a model
 
 
 def test_related_material_is_cited_and_explained(client, tmp_path):
@@ -379,7 +398,9 @@ def test_related_material_is_cited_and_explained(client, tmp_path):
         f"/projects/{project['id']}/search", json={"query": "sparse", "limit": 5}
     ).json()["results"][0]
 
-    response = client.get(f"/projects/{project['id']}/records/{hit['record_id']}/related")
+    response = client.get(
+        f"/projects/{project['id']}/records/{hit['record_id']}/related"
+    )
 
     assert response.status_code == 200
     related = response.json()["results"][0]
@@ -387,20 +408,26 @@ def test_related_material_is_cited_and_explained(client, tmp_path):
     assert related["excerpt"].startswith("shares entities:")
     assert related["matched"] == "graph"
     assert related["source_name"] == "retrieval.pdf"
-    assert client.get(f"/projects/{project['id']}/records/9999/related").status_code == 404
+    assert (
+        client.get(f"/projects/{project['id']}/records/9999/related").status_code == 404
+    )
 
 
 def test_related_with_no_neighbours_is_an_empty_result(client, tmp_path):
     client, _ = client
     project = client.post("/projects", json={"name": "No related records"}).json()
-    pdf = make_pdf(tmp_path / "solo.pdf", ["A unique section has no connected concept."])
+    pdf = make_pdf(
+        tmp_path / "solo.pdf", ["A unique section has no connected concept."]
+    )
     client.post(f"/projects/{project['id']}/sources", json={"paths": [pdf]})
     assert wait_until_done(client, project["id"])["status"] == "indexed"
     hit = client.post(
         f"/projects/{project['id']}/search", json={"query": "unique section"}
     ).json()["results"][0]
 
-    response = client.get(f"/projects/{project['id']}/records/{hit['record_id']}/related")
+    response = client.get(
+        f"/projects/{project['id']}/records/{hit['record_id']}/related"
+    )
 
     assert response.status_code == 200
     assert response.json()["results"] == []
@@ -409,7 +436,9 @@ def test_related_with_no_neighbours_is_an_empty_result(client, tmp_path):
 def test_record_detail_returns_the_full_selected_section(client, tmp_path):
     client, _ = client
     project = client.post("/projects", json={"name": "Reader"}).json()
-    pdf = make_pdf(tmp_path / "reader.pdf", ["first section text", "second section full text"])
+    pdf = make_pdf(
+        tmp_path / "reader.pdf", ["first section text", "second section full text"]
+    )
     client.post(f"/projects/{project['id']}/sources", json={"paths": [pdf]})
     assert wait_until_done(client, project["id"])["status"] == "indexed"
     hit = client.post(
@@ -428,7 +457,10 @@ def test_record_detail_returns_the_full_selected_section(client, tmp_path):
 def test_chat_uses_project_evidence_and_saves_cited_history(client, tmp_path):
     client, model = client
     project = client.post("/projects", json={"name": "Chat"}).json()
-    pdf = make_pdf(tmp_path / "chat.pdf", ["Attention is the key idea in this project. Transformers rely on it."])
+    pdf = make_pdf(
+        tmp_path / "chat.pdf",
+        ["Attention is the key idea in this project. Transformers rely on it."],
+    )
     client.post(f"/projects/{project['id']}/sources", json={"paths": [pdf]})
     assert wait_until_done(client, project["id"])["status"] == "indexed"
 
@@ -449,7 +481,9 @@ def test_chat_uses_project_evidence_and_saves_cited_history(client, tmp_path):
     assert model.last_chat is not None
     evidence_ids = {record["record_id"] for record in model.last_chat["evidence"]}
     assert model.last_chat["relationships"]
-    assert all(item["record_id"] in evidence_ids for item in model.last_chat["relationships"])
+    assert all(
+        item["record_id"] in evidence_ids for item in model.last_chat["relationships"]
+    )
     assert model.chat_calls == 1  # ingest makes no model calls; only the answer does
 
 
@@ -476,11 +510,17 @@ def test_chat_without_a_chat_model_reports_what_to_configure(client, tmp_path):
     project = client.post("/projects", json={"name": "No chat model"}).json()
     client.post(
         f"/projects/{project['id']}/sources",
-        json={"paths": [make_pdf(tmp_path / "evidence.pdf", ["Attention reduces memory."])]},
+        json={
+            "paths": [
+                make_pdf(tmp_path / "evidence.pdf", ["Attention reduces memory."])
+            ]
+        },
     )
     assert wait_until_done(client, project["id"])["status"] == "indexed"
 
-    response = client.post(f"/projects/{project['id']}/chat", json={"question": "What reduces memory?"})
+    response = client.post(
+        f"/projects/{project['id']}/chat", json={"question": "What reduces memory?"}
+    )
 
     assert response.status_code == 503
     assert "configure a chat model" in response.json()["detail"]
@@ -491,7 +531,9 @@ def test_cancelled_chat_request_is_not_saved(client):
     client, _ = client
     project = client.post("/projects", json={"name": "Cancelled chat"}).json()
 
-    assert client.post(f"/projects/{project['id']}/chat/req-1/cancel").status_code == 204
+    assert (
+        client.post(f"/projects/{project['id']}/chat/req-1/cancel").status_code == 204
+    )
     response = client.post(
         f"/projects/{project['id']}/chat",
         json={"question": "Will this be saved?", "request_id": "req-1"},
@@ -524,11 +566,13 @@ def test_search_filters_by_source_type(client, tmp_path):
     first = make_pdf(tmp_path / "paper.pdf", ["Shared retrieval vocabulary."])
     second = make_pdf(tmp_path / "notes.pdf", ["Shared retrieval vocabulary."])
     client.post(
-        f"/projects/{project['id']}/sources", json={"paths": [first], "source_type": "paper"}
+        f"/projects/{project['id']}/sources",
+        json={"paths": [first], "source_type": "paper"},
     )
     assert wait_until_done(client, project["id"])["status"] == "indexed"
     client.post(
-        f"/projects/{project['id']}/sources", json={"paths": [second], "source_type": "other"}
+        f"/projects/{project['id']}/sources",
+        json={"paths": [second], "source_type": "other"},
     )
     rows: list[dict[str, Any]] = []
     deadline = time.monotonic() + 10
@@ -553,7 +597,9 @@ def test_remote_model_is_rejected(client):
     client, _ = client
     denied = client.put(
         "/settings",
-        json={"roles": {"chat": {"base_url": "https://example.com/v1", "model": "cloud"}}},
+        json={
+            "roles": {"chat": {"base_url": "https://example.com/v1", "model": "cloud"}}
+        },
     )
     assert denied.status_code == 400
     assert "only local providers are supported" in denied.json()["detail"]
@@ -564,13 +610,15 @@ def test_changed_source_replaces_its_derived_indexes(client, tmp_path):
     project = client.post("/projects", json={"name": "Reindex"}).json()
     pdf = tmp_path / "changing.pdf"
     make_pdf(pdf, ["obsoletezebra attention finding"])
-    source = client.post(f"/projects/{project['id']}/sources", json={"paths": [str(pdf)]}).json()[
-        "added"
-    ][0]
+    source = client.post(
+        f"/projects/{project['id']}/sources", json={"paths": [str(pdf)]}
+    ).json()["added"][0]
     assert wait_until_done(client, project["id"])["status"] == "indexed"
 
     make_pdf(pdf, ["Otter retrieval beats Zebra baseline."])
-    response = client.post(f"/projects/{project['id']}/sources", json={"paths": [str(pdf)]})
+    response = client.post(
+        f"/projects/{project['id']}/sources", json={"paths": [str(pdf)]}
+    )
     assert response.json()["added"][0]["id"] == source["id"]
     assert wait_until_done(client, project["id"])["status"] == "indexed"
 
@@ -585,17 +633,27 @@ def test_changed_source_replaces_its_derived_indexes(client, tmp_path):
         index.close()
 
 
-def test_search_and_chat_fall_back_to_lexical_when_the_embedding_server_is_down(client, tmp_path):
+def test_search_and_chat_fall_back_to_lexical_when_the_embedding_server_is_down(
+    client, tmp_path
+):
     client, _ = client
     project = client.post("/projects", json={"name": "Embedding down"}).json()
     client.post(
         f"/projects/{project['id']}/sources",
-        json={"paths": [make_pdf(tmp_path / "down.pdf", ["Sparse attention reduces memory."])]},
+        json={
+            "paths": [
+                make_pdf(tmp_path / "down.pdf", ["Sparse attention reduces memory."])
+            ]
+        },
     )
     assert wait_until_done(client, project["id"])["status"] == "indexed"
-    replace_role(client, "embedding", {"base_url": DEAD_ENDPOINT, "model": "stub-embed"})
+    replace_role(
+        client, "embedding", {"base_url": DEAD_ENDPOINT, "model": "stub-embed"}
+    )
 
-    result = client.post(f"/projects/{project['id']}/search", json={"query": "sparse"}).json()
+    result = client.post(
+        f"/projects/{project['id']}/search", json={"query": "sparse"}
+    ).json()
     response = client.post(
         f"/projects/{project['id']}/chat", json={"question": "What reduces memory?"}
     )
@@ -618,7 +676,9 @@ def test_sources_index_without_any_model_configured(client, tmp_path):
 
     # Records are built from the extracted text, so ingest needs no model at all.
     assert source["status"] == "indexed"
-    result = client.post(f"/projects/{project['id']}/search", json={"query": "indexes lexically"})
+    result = client.post(
+        f"/projects/{project['id']}/search", json={"query": "indexes lexically"}
+    )
     assert result.json()["results"]
 
 
@@ -631,9 +691,9 @@ def test_unexpected_job_error_fails_the_source_instead_of_leaving_it_processing(
     app.execute(
         "INSERT INTO project (id, name, created_at, updated_at) VALUES ('proj1', 'p', 'now', 'now')"
     )
-    source = sources.add_sources(app, index, "proj1", [make_pdf(tmp_path / "a.pdf")], "paper")[
-        "added"
-    ][0]
+    source = sources.add_sources(
+        app, index, "proj1", [make_pdf(tmp_path / "a.pdf")], "paper"
+    )["added"][0]
 
     def explode(project_id: str, payload: dict[str, Any]) -> None:
         raise ValueError("unexpected")
@@ -662,10 +722,14 @@ def test_retry_recovers_a_source_after_an_embedding_outage(client, tmp_path):
     project = client.post("/projects", json={"name": "Outage"}).json()
     added = client.post(
         f"/projects/{project['id']}/sources",
-        json={"paths": [make_pdf(tmp_path / "keep.pdf", ["first page", "second page"])]},
+        json={
+            "paths": [make_pdf(tmp_path / "keep.pdf", ["first page", "second page"])]
+        },
     ).json()["added"][0]
     assert wait_for_source(client, project["id"], added["id"])["status"] == "indexed"
-    replace_role(client, "embedding", {"base_url": DEAD_ENDPOINT, "model": "stub-embed"})
+    replace_role(
+        client, "embedding", {"base_url": DEAD_ENDPOINT, "model": "stub-embed"}
+    )
 
     client.post(f"/projects/{project['id']}/sources/{added['id']}/retry")
     settled = wait_for_source(client, project["id"], added["id"])
@@ -673,7 +737,9 @@ def test_retry_recovers_a_source_after_an_embedding_outage(client, tmp_path):
     # Records are model-free and survive; only the embedding step fails.
     assert settled["status"] == "partial"
     assert settled["error"]
-    results = client.post(f"/projects/{project['id']}/search", json={"query": "page"}).json()
+    results = client.post(
+        f"/projects/{project['id']}/search", json={"query": "page"}
+    ).json()
     assert len(results["results"]) == 2
 
     replace_role(client, "embedding", embedding)
@@ -686,7 +752,11 @@ def test_chat_rejects_a_citation_marker_without_a_matching_citation(client, tmp_
     project = client.post("/projects", json={"name": "Dangling marker"}).json()
     client.post(
         f"/projects/{project['id']}/sources",
-        json={"paths": [make_pdf(tmp_path / "marker.pdf", ["Evidence is available here."])]},
+        json={
+            "paths": [
+                make_pdf(tmp_path / "marker.pdf", ["Evidence is available here."])
+            ]
+        },
     )
     assert wait_until_done(client, project["id"])["status"] == "indexed"
     model.bad_marker = True
@@ -705,12 +775,14 @@ def test_readding_an_indexed_file_as_another_type_reclassifies_it(client, tmp_pa
     project = client.post("/projects", json={"name": "Reclassify"}).json()
     pdf = make_pdf(tmp_path / "typed.pdf", ["Classification can change."])
     client.post(
-        f"/projects/{project['id']}/sources", json={"paths": [pdf], "source_type": "paper"}
+        f"/projects/{project['id']}/sources",
+        json={"paths": [pdf], "source_type": "paper"},
     )
     assert wait_until_done(client, project["id"])["status"] == "indexed"
 
     response = client.post(
-        f"/projects/{project['id']}/sources", json={"paths": [pdf], "source_type": "meeting_note"}
+        f"/projects/{project['id']}/sources",
+        json={"paths": [pdf], "source_type": "meeting_note"},
     ).json()
 
     assert response["added"] == []
@@ -723,7 +795,10 @@ def test_changing_the_embedding_model_reembeds_every_source(client, tmp_path):
     client, _ = client
     project = client.post("/projects", json={"name": "New embedder"}).json()
     for name in ("one.pdf", "two.pdf"):
-        client.post(f"/projects/{project['id']}/sources", json={"paths": [make_pdf(tmp_path / name)]})
+        client.post(
+            f"/projects/{project['id']}/sources",
+            json={"paths": [make_pdf(tmp_path / name)]},
+        )
     deadline = time.monotonic() + 15
     rows: list[dict[str, Any]] = []
     while time.monotonic() < deadline:
@@ -742,7 +817,9 @@ def test_changing_the_embedding_model_reembeds_every_source(client, tmp_path):
     while time.monotonic() < deadline:
         index = db.open_index_db(project["id"])
         try:
-            row = index.execute("SELECT value FROM meta WHERE key = 'embedding_model'").fetchone()
+            row = index.execute(
+                "SELECT value FROM meta WHERE key = 'embedding_model'"
+            ).fetchone()
             stored = (
                 row[0] if row else None,
                 index.execute("SELECT count(*) FROM vec_record").fetchone()[0],
@@ -769,10 +846,16 @@ def test_lexical_search_understands_korean_and_accented_words(client, tmp_path):
             f"/projects/{project['id']}/sources",
             json={"paths": [str(path)], "source_type": "personal_note"},
         ).json()["added"][0]
-        assert wait_for_source(client, project["id"], added["id"])["status"] == "indexed"
+        assert (
+            wait_for_source(client, project["id"], added["id"])["status"] == "indexed"
+        )
 
-    korean = client.post(f"/projects/{project['id']}/search", json={"query": "모델"}).json()
-    accented = client.post(f"/projects/{project['id']}/search", json={"query": "café"}).json()
+    korean = client.post(
+        f"/projects/{project['id']}/search", json={"query": "모델"}
+    ).json()
+    accented = client.post(
+        f"/projects/{project['id']}/search", json={"query": "café"}
+    ).json()
 
     assert korean["semantic_used"] is False
     assert korean["results"][0]["matched"] == "lexical"

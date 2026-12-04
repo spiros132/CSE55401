@@ -22,7 +22,10 @@ class BootScreen(BaseScreen):
         yield Static("r retry", id="boot-keys")
 
     def show(
-        self, health: HealthOut | None, daemon: str = "running", error: str | None = None
+        self,
+        health: HealthOut | None,
+        daemon: str = "running",
+        error: str | None = None,
     ) -> None:
         self.query_one("#status", Static).update(status_line(health, daemon, error))
 

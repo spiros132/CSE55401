@@ -18,7 +18,9 @@ MIN_COMMON = 3
 def prune(conn: sqlite3.Connection) -> None:
     """Drop entities that no record mentions any more."""
     with transaction(conn):
-        conn.execute("DELETE FROM entity WHERE id NOT IN (SELECT entity_id FROM record_entity)")
+        conn.execute(
+            "DELETE FROM entity WHERE id NOT IN (SELECT entity_id FROM record_entity)"
+        )
 
 
 def _cap(conn: sqlite3.Connection) -> int:
@@ -26,7 +28,9 @@ def _cap(conn: sqlite3.Connection) -> int:
     return max(MIN_COMMON, int(total * COMMON_SHARE))
 
 
-def neighbours(conn: sqlite3.Connection, record_ids: list[int], limit: int) -> list[int]:
+def neighbours(
+    conn: sqlite3.Connection, record_ids: list[int], limit: int
+) -> list[int]:
     """Records sharing a rare entity with the seeds, rarest entity first."""
     if not record_ids or limit <= 0:
         return []
@@ -52,7 +56,9 @@ def neighbours(conn: sqlite3.Connection, record_ids: list[int], limit: int) -> l
     return [int(row["record_id"]) for row in rows]
 
 
-def related(conn: sqlite3.Connection, record_id: int, limit: int) -> list[tuple[int, str, float]]:
+def related(
+    conn: sqlite3.Connection, record_id: int, limit: int
+) -> list[tuple[int, str, float]]:
     """One record's neighbours with the entities they share, for FR-17's explanation."""
     if limit <= 0:
         return []
@@ -77,4 +83,7 @@ def related(conn: sqlite3.Connection, record_id: int, limit: int) -> list[tuple[
         """,
         (record_id, record_id, _cap(conn), limit),
     ).fetchall()
-    return [(int(row["record_id"]), str(row["shared"]), float(row["weight"])) for row in rows]
+    return [
+        (int(row["record_id"]), str(row["shared"]), float(row["weight"]))
+        for row in rows
+    ]

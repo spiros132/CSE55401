@@ -9,6 +9,7 @@ from platformdirs import PlatformDirs
 APP_NAME = "thinkshelf"
 APP_AUTHOR = "spiros132"
 
+
 def data_dir() -> Path:
     """Everything ThinkShelf writes lives under one directory (FR-23)."""
     override = os.environ.get("THINKSHELF_DATA_DIR")
@@ -50,11 +51,12 @@ def ensure_data_dir() -> Path:
     target.chmod(0o700)
     return target
 
+
 def is_hidden(path: Path) -> bool:
     """Check if a specific Path is hidden"""
-    if os.name == 'posix':
-        return path.name.startswith('.')
-    elif os.name == 'nt':
+    if os.name == "posix":
+        return path.name.startswith(".")
+    elif os.name == "nt":
         import ctypes
 
         FILE_ATTRIBUTE_HIDDEN = 0x2

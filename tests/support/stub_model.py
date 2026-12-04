@@ -48,9 +48,11 @@ class StubModel:
                 return {"choices": [{"message": {"content": "not json at all"}}]}
             prompt = body["messages"][-1]["content"]
             self.last_chat = json.loads(prompt)
-            citations = [999_999] if self.bad_chat_citation else [
-                record["record_id"] for record in self.last_chat["evidence"][:1]
-            ]
+            citations = (
+                [999_999]
+                if self.bad_chat_citation
+                else [record["record_id"] for record in self.last_chat["evidence"][:1]]
+            )
             content = {
                 "answer": (
                     "The evidence supports this conclusion [1] and [3]."

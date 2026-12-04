@@ -24,7 +24,9 @@ class ProjectsScreen(BaseScreen):
         ("r", "reload", "Refresh"),
         ("s", "settings", "Settings"),
     ]
-    HINTS: ClassVar[str] = "enter open · n new · e rename · d delete · r refresh · s settings · ? help"
+    HINTS: ClassVar[str] = (
+        "enter open · n new · e rename · d delete · r refresh · s settings · ? help"
+    )
 
     projects: list[ProjectOut] = []
 
@@ -83,7 +85,9 @@ class ProjectsScreen(BaseScreen):
     def action_rename_project(self) -> None:
         project = self.selected()
         if project is not None:
-            self._ask("Rename project", "Project name", project["name"], self._rename(project))
+            self._ask(
+                "Rename project", "Project name", project["name"], self._rename(project)
+            )
 
     def action_delete_project(self) -> None:
         project = self.selected()
@@ -131,7 +135,9 @@ class ProjectsScreen(BaseScreen):
     def _delete(self, project: ProjectOut) -> Callable[[str], None]:
         def apply(typed: str) -> None:
             if typed != project["name"]:
-                self.app.notify("name did not match; nothing deleted", severity="warning")
+                self.app.notify(
+                    "name did not match; nothing deleted", severity="warning"
+                )
                 return
             self._apply_delete(project["id"])
 

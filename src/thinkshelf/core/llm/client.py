@@ -38,8 +38,12 @@ def parse_json_object(content: str) -> dict[str, Any]:
 class ModelClient:
     def __init__(self, role: ModelRole, http: httpx2.Client | None = None) -> None:
         self.role = role
-        self._http = http or httpx2.Client(base_url=role.base_url.rstrip("/"), timeout=CHAT_TIMEOUT)
-        if role.api_key_env is not None and (key := os.environ.get(role.api_key_env, "")):
+        self._http = http or httpx2.Client(
+            base_url=role.base_url.rstrip("/"), timeout=CHAT_TIMEOUT
+        )
+        if role.api_key_env is not None and (
+            key := os.environ.get(role.api_key_env, "")
+        ):
             self._http.headers["Authorization"] = f"Bearer {key}"
 
     def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -72,7 +76,9 @@ class ModelClient:
         try:
             content = body["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
-            raise LLMError(f"unexpected chat response shape from {self.role.model}") from exc
+            raise LLMError(
+                f"unexpected chat response shape from {self.role.model}"
+            ) from exc
         if not isinstance(content, str):
             # A reasoning model may answer with a null message; that is a model fault, not a crash.
             raise LLMError(f"{self.role.model} returned no text to parse as JSON")
@@ -86,7 +92,9 @@ class ModelClient:
         try:
             vectors = [item["embedding"] for item in body["data"]]
         except (KeyError, TypeError) as exc:
-            raise LLMError(f"unexpected embeddings response from {self.role.model}") from exc
+            raise LLMError(
+                f"unexpected embeddings response from {self.role.model}"
+            ) from exc
         if len(vectors) != len(texts):
             raise LLMError(
                 f"{self.role.model} returned {len(vectors)} embeddings for {len(texts)} inputs"

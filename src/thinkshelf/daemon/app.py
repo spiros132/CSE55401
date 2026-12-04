@@ -426,9 +426,7 @@ def create_app() -> FastAPI:
         if evidence:
             role = settings.chat
             if role is None:
-                raise HTTPException(
-                    503, "configure a chat model to use project chat"
-                )
+                raise HTTPException(503, "configure a chat model to use project chat")
             try:
                 config.check_endpoint(role.base_url)
             except ValueError as exc:

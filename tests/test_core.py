@@ -40,7 +40,8 @@ def test_migrate_is_idempotent(tmp_path):
     conn = db.open_app_db(tmp_path / "app.db")
     assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
     tables = {
-        row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        row["name"]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
     }
     assert {"project", "setting", "job", "chat_message"} <= tables
     assert db.migrate(conn, db.APP_MIGRATIONS) == 2
@@ -60,7 +61,9 @@ def test_job_requires_known_project(tmp_path):
 
 def test_corrupt_model_roles_json_falls_back_to_defaults(tmp_path):
     conn = db.open_app_db(tmp_path / "app.db")
-    conn.execute("INSERT INTO setting (key, value) VALUES ('model_roles', 'not json at all')")
+    conn.execute(
+        "INSERT INTO setting (key, value) VALUES ('model_roles', 'not json at all')"
+    )
 
     settings = config.load_settings(conn)
 
@@ -102,7 +105,8 @@ def test_index_migration_replaces_the_keyword_graph(tmp_path):
     db.migrate(conn, db.INDEX_MIGRATIONS)
 
     tables = {
-        row["name"] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        row["name"]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
     }
     assert {"entity", "record_entity", "relationship", "record_graph"} <= tables
     assert "concept" not in tables

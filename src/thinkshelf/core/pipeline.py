@@ -46,7 +46,9 @@ def _fail_unexpected(project_id: str, payload: dict[str, Any], exc: Exception) -
         return
     conn = db.open_index_db(project_id)
     try:
-        sources.set_source_status(conn, str(payload["source_id"]), "failed", error=str(exc)[:500])
+        sources.set_source_status(
+            conn, str(payload["source_id"]), "failed", error=str(exc)[:500]
+        )
     finally:
         conn.close()
 
@@ -65,7 +67,9 @@ def run_import(project_id: str, payload: dict[str, Any]) -> None:
 
         path = Path(source["path"])
         if not path.is_file():
-            sources.set_source_status(conn, source_id, "missing", error=f"file not found: {path}")
+            sources.set_source_status(
+                conn, source_id, "missing", error=f"file not found: {path}"
+            )
             return
 
         sources.set_source_status(conn, source_id, "processing")
@@ -74,7 +78,9 @@ def run_import(project_id: str, payload: dict[str, Any]) -> None:
             # records, but FTS5/sqlite-vec rows do not have foreign keys to cascade.
             previous = [
                 row["id"]
-                for row in conn.execute("SELECT id FROM record WHERE source_id = ?", (source_id,))
+                for row in conn.execute(
+                    "SELECT id FROM record WHERE source_id = ?", (source_id,)
+                )
             ]
             embed.delete_vectors(conn, previous)
             records.delete_records(conn, source_id)
@@ -86,7 +92,9 @@ def run_import(project_id: str, payload: dict[str, Any]) -> None:
                     "UPDATE source SET extractor_version = ?, imported_at = ? WHERE id = ?",
                     (EXTRACTOR_VERSION, utcnow(), source_id),
                 )
-            sources.set_source_status(conn, source_id, "processing", section_count=len(sections))
+            sources.set_source_status(
+                conn, source_id, "processing", section_count=len(sections)
+            )
         except Exception as exc:
             _fail(conn, source_id, exc)
             raise
@@ -112,7 +120,9 @@ def run_transform(project_id: str, payload: dict[str, Any]) -> None:
         built = records.build_records(conn, source_id)
         previous = [
             row["id"]
-            for row in conn.execute("SELECT id FROM record WHERE source_id = ?", (source_id,))
+            for row in conn.execute(
+                "SELECT id FROM record WHERE source_id = ?", (source_id,)
+            )
         ]
         embed.delete_vectors(conn, previous)
         records.delete_records(conn, source_id)
@@ -157,7 +167,9 @@ def run_embed(project_id: str, payload: dict[str, Any]) -> None:
             try:
                 embed.store_embeddings(conn, ModelClient(role), rows)
             except (LLMError, RuntimeError) as exc:
-                sources.set_source_status(conn, source_id, "partial", error=str(exc)[:500])
+                sources.set_source_status(
+                    conn, source_id, "partial", error=str(exc)[:500]
+                )
                 return
 
             _settle(conn, source)

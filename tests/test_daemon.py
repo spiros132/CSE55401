@@ -42,7 +42,9 @@ def test_health_reports_unconfigured_models(monkeypatch, tmp_path):
 def test_health_probes_configured_role(monkeypatch, tmp_path):
     monkeypatch.setenv("THINKSHELF_DATA_DIR", str(tmp_path))
     with TestClient(create_app()) as client:
-        seed_roles('{"chat": {"base_url": "http://127.0.0.1:1/v1", "model": "dead:1b"}}')
+        seed_roles(
+            '{"chat": {"base_url": "http://127.0.0.1:1/v1", "model": "dead:1b"}}'
+        )
         body = readiness(client)
     chat = body["models"]["chat"]
     assert chat["configured"] is True
@@ -108,7 +110,12 @@ def test_providers_route_offers_each_model_only_to_the_roles_that_can_use_it(
             "error": None,
             "models": [
                 {"model": "chat-9b", "type": "llm", "vision": True, "loaded": True},
-                {"model": "embed-a", "type": "embedding", "vision": False, "loaded": False},
+                {
+                    "model": "embed-a",
+                    "type": "embedding",
+                    "vision": False,
+                    "loaded": False,
+                },
             ],
         }
     ]
@@ -119,7 +126,9 @@ def test_providers_route_offers_each_model_only_to_the_roles_that_can_use_it(
 
     assert response.status_code == 200
     body = response.json()
-    assert body["providers"] == [{"name": "LM Studio", "reachable": True, "error": None}]
+    assert body["providers"] == [
+        {"name": "LM Studio", "reachable": True, "error": None}
+    ]
     assert [model["model"] for model in body["roles"]["embedding"]] == ["embed-a"]
     assert [model["model"] for model in body["roles"]["chat"]] == ["chat-9b"]
     assert body["roles"]["chat"][0]["provider"] == "LM Studio"

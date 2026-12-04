@@ -31,7 +31,9 @@ def _pieces(block: str, max_chars: int) -> Iterator[str]:
         yield block
 
 
-def split_blocks(blocks: Sequence[tuple[str, bool]], max_chars: int = MAX_CHARS) -> list[str]:
+def split_blocks(
+    blocks: Sequence[tuple[str, bool]], max_chars: int = MAX_CHARS
+) -> list[str]:
     """Group (text, is_heading) blocks into sections of at most max_chars; a heading starts one."""
     merged: list[tuple[str, bool]] = []
     for block, is_heading in blocks:
@@ -67,7 +69,9 @@ def extract_text(path: Path) -> list[Section]:
     return [
         Section(ordinal=number, kind=kind, title=title_of(section), text=section)
         for number, section in enumerate(
-            split_blocks([(part, bool(_HEADING.match(part))) for part in paragraphs if part]),
+            split_blocks(
+                [(part, bool(_HEADING.match(part))) for part in paragraphs if part]
+            ),
             start=1,
         )
     ]

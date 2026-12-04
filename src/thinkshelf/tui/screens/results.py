@@ -22,7 +22,9 @@ class ResultsScreen(BaseScreen):
     BINDINGS = [("g", "related", "Related"), ("escape", "back", "Back")]
     HINTS: ClassVar[str] = "enter read · g related · ↑↓ result · esc back · ? help"
 
-    def __init__(self, project: ProjectOut, query: str, results: list[SearchHit]) -> None:
+    def __init__(
+        self, project: ProjectOut, query: str, results: list[SearchHit]
+    ) -> None:
         super().__init__()
         self.project = project
         self.query_text = query
@@ -44,13 +46,18 @@ class ResultsScreen(BaseScreen):
     def on_mount(self) -> None:
         view = self.query_one("#results-list", ListView)
         for result in self.results:
-            location = f"p. {result['page_no']}" if result["page_no"] is not None else "source"
+            location = (
+                f"p. {result['page_no']}" if result["page_no"] is not None else "source"
+            )
             meta = f"{result['source_name']} · {location} · {result['matched']}"
             view.append(
                 ListItem(
                     Vertical(
                         Static(Text(meta), classes="result-meta"),
-                        Static(Text(result["excerpt"].replace("\n", " ")), classes="result-excerpt"),
+                        Static(
+                            Text(result["excerpt"].replace("\n", " ")),
+                            classes="result-excerpt",
+                        ),
                         classes="result-card",
                     ),
                     id=f"result-{result['record_id']}",

@@ -41,8 +41,12 @@ class CitationItem(ListItem):
     """A citation line that remembers which record it opens."""
 
     def __init__(self, citation: ChatCitation, number: int) -> None:
-        location = f"p. {citation['page_no']}" if citation["page_no"] is not None else "source"
-        super().__init__(Static(Text(f"[{number}] {citation['source_name']} · {location}")))
+        location = (
+            f"p. {citation['page_no']}" if citation["page_no"] is not None else "source"
+        )
+        super().__init__(
+            Static(Text(f"[{number}] {citation['source_name']} · {location}"))
+        )
         self.citation = citation
 
 
@@ -171,7 +175,9 @@ class ChatScreen(BaseScreen):
         self._add_message("assistant", "Chat error", message)
         self.app.notify(message, severity="error")
 
-    def _show_answer(self, request_id: str, project_id: str, message: ChatMessageOut) -> None:
+    def _show_answer(
+        self, request_id: str, project_id: str, message: ChatMessageOut
+    ) -> None:
         if not self._is_current(request_id, project_id) or not self.is_running:
             return
         self._finish_request()
@@ -218,7 +224,9 @@ class ChatScreen(BaseScreen):
     def _show_thinking(self) -> None:
         status = Static("", id="chat-status", classes="chat-status")
         row = Horizontal(
-            status, Static("", classes="chat-spacer"), classes="chat-row assistant-message"
+            status,
+            Static("", classes="chat-spacer"),
+            classes="chat-row assistant-message",
         )
         self._thinking_row = row
         self._thinking_status = status
@@ -226,7 +234,9 @@ class ChatScreen(BaseScreen):
         self._thinking_ticks = 0
         self.query_one("#chat-messages", Vertical).mount(row)
         self.query_one("#chat-empty", Static).display = False
-        self.query_one("#chat-log", VerticalScroll).scroll_end(animate=False, force=True)
+        self.query_one("#chat-log", VerticalScroll).scroll_end(
+            animate=False, force=True
+        )
         self._thinking_timer = self.set_interval(0.2, self._tick_thinking)
         self._tick_thinking()
 
@@ -248,7 +258,11 @@ class ChatScreen(BaseScreen):
         self._thinking_status = None
 
     def _add_message(
-        self, role: str, speaker: str, content: str, citations: list[ChatCitation] | None = None
+        self,
+        role: str,
+        speaker: str,
+        content: str,
+        citations: list[ChatCitation] | None = None,
     ) -> Horizontal:
         body = (
             answer_text(content, len(citations) if citations is not None else 0)
@@ -275,7 +289,9 @@ class ChatScreen(BaseScreen):
         row = Horizontal(bubble, spacer, classes=f"chat-row {role}-message")
         self.query_one("#chat-messages", Vertical).mount(row)
         self.query_one("#chat-empty", Static).display = False
-        self.query_one("#chat-log", VerticalScroll).scroll_end(animate=False, force=True)
+        self.query_one("#chat-log", VerticalScroll).scroll_end(
+            animate=False, force=True
+        )
         return row
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
